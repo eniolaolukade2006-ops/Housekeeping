@@ -1,6 +1,6 @@
-:root{--bg:#eef2f0;--surface:#fff;--ink:#0f2e2b;--muted:#4f6764;--line:#cbd8d4;--tile:#f4f7f6;--bar:#0f2e2b;--bar-ink:#f2f6f4;--tape:#f6c915;--btn:#f6c915;--on-btn:#0f2e2b;--btn-line:#0f2e2b;--pend-bg:#fff0b3;--pend:#5c4700;--ok-bg:#d6eee1;--ok:#14573a;--ret-bg:#f8dbd7;--ret:#8a2a20;--focus:#1456c9;color-scheme:light;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0a1b19;--surface:#11302c;--ink:#e7f1ee;--muted:#9db5b0;--line:#27463f;--tile:#0e2825;--bar:#071412;--bar-ink:#e7f1ee;--btn-line:#f6c915;--pend-bg:#4a3d0a;--pend:#fbe48a;--ok-bg:#14402a;--ok:#9be3b8;--ret-bg:#4d2220;--ret:#f6b3ad;--focus:#8ab4ff;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#0a1b19;--surface:#11302c;--ink:#e7f1ee;--muted:#9db5b0;--line:#27463f;--tile:#0e2825;--bar:#071412;--bar-ink:#e7f1ee;--btn-line:#f6c915;--pend-bg:#4a3d0a;--pend:#fbe48a;--ok-bg:#14402a;--ok:#9be3b8;--ret-bg:#4d2220;--ret:#f6b3ad;--focus:#8ab4ff;color-scheme:dark}
+:root{--bg:#f1f4ec;--surface:#fff;--ink:#222224;--muted:#575c52;--line:#d4dacb;--tile:#f6f8f1;--bar:#86be0e;--bar-ink:#222224;--tape:#86be0e;--amber:#f2b705;--btn:#86be0e;--on-btn:#222224;--btn-line:#222224;--pend-bg:#fff0b3;--pend:#5c4700;--ok-bg:#d6eee1;--ok:#14573a;--ret-bg:#f8dbd7;--ret:#8a2a20;--focus:#1456c9;color-scheme:light;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161819;--surface:#202325;--ink:#eceee8;--muted:#a3a99c;--line:#3a3f36;--tile:#1a1d1e;--btn-line:#86be0e;--pend-bg:#4a3d0a;--pend:#fbe48a;--ok-bg:#1f3d27;--ok:#9be3b8;--ret-bg:#4d2220;--ret:#f6b3ad;--focus:#8ab4ff;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161819;--surface:#202325;--ink:#eceee8;--muted:#a3a99c;--line:#3a3f36;--tile:#1a1d1e;--btn-line:#86be0e;--pend-bg:#4a3d0a;--pend:#fbe48a;--ok-bg:#1f3d27;--ok:#9be3b8;--ret-bg:#4d2220;--ret:#f6b3ad;--focus:#8ab4ff;color-scheme:dark}
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *,*::before,*::after{box-sizing:inherit}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -8,18 +8,18 @@ h1,h2,h3{font-family:Archivo,"Public Sans",system-ui,sans-serif;line-height:1.15
 
 /* Header: a caution-tape edge is the one memorable element */
 .bar{position:relative;background:var(--bar);color:var(--bar-ink);padding:calc(20px + env(safe-area-inset-top,0px)) 16px 28px}
-.bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9px;background:repeating-linear-gradient(-45deg,var(--tape) 0 14px,var(--bar) 14px 28px)}
+.bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9px;background:repeating-linear-gradient(-45deg,#222224 0 14px,var(--bar) 14px 28px)}
 .bar-in{max-width:760px;margin:0 auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
 h1{font-size:clamp(1.45rem,5vw,1.95rem);font-weight:800;font-stretch:112%;letter-spacing:-.01em}
 .brand{display:flex;align-items:center;gap:12px;min-width:0}
 .logo{flex:none;width:52px;height:52px;border-radius:50%;display:block}
 .brand h1{min-width:0}
 @media (min-width:640px){.brand{gap:16px}.logo{width:60px;height:60px}}
-.seg{display:inline-flex;border:2px solid rgba(242,246,244,.3);border-radius:8px;padding:3px;gap:3px}
-.seg button{border:0;background:none;color:var(--bar-ink);opacity:.8;font:600 .95rem "Public Sans",system-ui,sans-serif;min-height:40px;padding:6px 18px;border-radius:5px;cursor:pointer}
-.seg button[aria-pressed="true"]{background:var(--tape);color:#0f2e2b;opacity:1;font-weight:700}
+.seg{display:inline-flex;border:2px solid rgba(34,34,36,.4);border-radius:8px;padding:3px;gap:3px}
+.seg button{border:0;background:none;color:var(--bar-ink);opacity:.85;font:600 .95rem "Public Sans",system-ui,sans-serif;min-height:40px;padding:6px 18px;border-radius:5px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:#222224;color:#fff;opacity:1;font-weight:700}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.bar button:focus-visible{outline-color:#fff}
+.bar button:focus-visible{outline-color:#222224}
 
 .wrap{max-width:760px;margin:0 auto;padding:22px 16px 64px}
 
@@ -64,7 +64,7 @@ a.btn{display:inline-block;text-decoration:none;line-height:1.4}
 
 /* Records read like job tickets; the left edge shows status */
 .rec{border-left:6px solid var(--line)}
-.rec:has(.b-pending){border-left-color:var(--tape)}
+.rec:has(.b-pending){border-left-color:var(--amber)}
 .rec:has(.b-approved){border-left-color:var(--ok)}
 .rec:has(.b-returned){border-left-color:var(--ret)}
 .rec h3{font-size:1.15rem;font-weight:800}
