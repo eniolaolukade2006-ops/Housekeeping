@@ -11,10 +11,10 @@ h1,h2,h3{font-family:Archivo,"Public Sans",system-ui,sans-serif;line-height:1.15
 .bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9px;background:repeating-linear-gradient(-45deg,var(--tape) 0 14px,var(--bar) 14px 28px)}
 .bar-in{max-width:760px;margin:0 auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
 h1{font-size:clamp(1.45rem,5vw,1.95rem);font-weight:800;font-stretch:112%;letter-spacing:-.01em}
-.brand{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
-.plate{background:#fff;border-radius:8px;padding:7px 14px;display:inline-flex}
-.plate img{display:block;height:42px;width:auto}
-@media (min-width:640px){.brand{flex-direction:row;align-items:center;gap:18px}.brand h1{padding-left:18px;border-left:2px solid rgba(242,246,244,.25)}}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{flex:none;width:52px;height:52px;border-radius:50%;display:block}
+.brand h1{min-width:0}
+@media (min-width:640px){.brand{gap:16px}.logo{width:60px;height:60px}}
 .seg{display:inline-flex;border:2px solid rgba(242,246,244,.3);border-radius:8px;padding:3px;gap:3px}
 .seg button{border:0;background:none;color:var(--bar-ink);opacity:.8;font:600 .95rem "Public Sans",system-ui,sans-serif;min-height:40px;padding:6px 18px;border-radius:5px;cursor:pointer}
 .seg button[aria-pressed="true"]{background:var(--tape);color:#0f2e2b;opacity:1;font-weight:700}
