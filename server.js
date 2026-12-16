@@ -68,10 +68,12 @@ const needUser = (req, res, next) => {
   next();
 };
 const needRole = (role) => (req, res, next) => (req.user.role === role ? next() : bad(res, 'Not allowed.', 403));
-const cleaner = [needUser, needRole('cleaner')];
+const needCleaning = (req, res, next) => (req.user.does_cleaning ? next() : bad(res, 'You do not have cleaning jobs.', 403));
+const cleaner = [needUser, needCleaning]; // anyone with their own cleaning jobs (cleaners, and a supervisor who also cleans)
+const mineOf = (req) => req.user.role === 'cleaner' || req.query.mine === '1' || (req.body && req.body.mine === true);
 const supervisor = [needUser, needRole('supervisor')];
 
-const publicUser = (u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, must_change: !!u.must_change });
+const publicUser = (u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, does_cleaning: !!u.does_cleaning, must_change: !!u.must_change });
 
 /* ---------- sign in ---------- */
 const attempts = new Map();
@@ -108,12 +110,13 @@ app.get('/api/me', wrap((req, res) => {
   if (!req.user) return bad(res, 'Please sign in.', 401);
   const u = req.user;
   const out = { user: publicUser(u) };
-  if (u.role === 'cleaner') {
-    out.unread = db.prepare('SELECT COUNT(*) n FROM messages WHERE cleaner_id=? AND from_user!=? AND read_at IS NULL').get(u.id, u.id).n;
-    out.open_flags = db.prepare("SELECT COUNT(*) n FROM flags WHERE user_id=? AND status='open'").get(u.id).n;
-  } else {
-    out.pending = db.prepare("SELECT COUNT(*) n FROM records WHERE status='pending'").get().n;
-    out.unread = db.prepare('SELECT COUNT(*) n FROM messages m JOIN users c ON c.id=m.cleaner_id WHERE m.from_user=m.cleaner_id AND m.read_at IS NULL').get().n;
+  if (u.does_cleaning) {
+    out.my_unread = db.prepare('SELECT COUNT(*) n FROM messages WHERE cleaner_id=? AND from_user!=? AND read_at IS NULL').get(u.id, u.id).n;
+    out.my_open_flags = db.prepare("SELECT COUNT(*) n FROM flags WHERE user_id=? AND status='open'").get(u.id).n;
+  }
+  if (u.role === 'supervisor') {
+    out.pending = db.prepare("SELECT COUNT(*) n FROM records WHERE status='pending' AND user_id!=?").get(u.id).n;
+    out.unread = db.prepare('SELECT COUNT(*) n FROM messages WHERE from_user=cleaner_id AND cleaner_id!=? AND read_at IS NULL').get(u.id).n;
   }
   res.json(out);
 }));
@@ -146,11 +149,10 @@ function jobsFor(userId) {
 }
 
 app.get('/api/jobs', needUser, wrap((req, res) => {
-  if (req.user.role === 'cleaner') return res.json({ jobs: jobsFor(req.user.id) });
-  const id = Number(req.query.user_id);
-  const c = db.prepare("SELECT id FROM users WHERE id=? AND role='cleaner'").get(id);
-  if (!c) return bad(res, 'Cleaner not found.', 404);
-  res.json({ jobs: jobsFor(id) });
+  const target = req.query.user_id ? Number(req.query.user_id) : req.user.id;
+  if (target !== req.user.id && req.user.role !== 'supervisor') return bad(res, 'Not allowed.', 403);
+  if (!db.prepare('SELECT 1 FROM users WHERE id=? AND does_cleaning=1').get(target)) return bad(res, 'Cleaner not found.', 404);
+  res.json({ jobs: jobsFor(target) });
 }));
 
 /* ---------- records ---------- */
@@ -223,18 +225,19 @@ app.put('/api/records/:id', ...cleaner, wrap((req, res) => {
 
 app.get('/api/records', needUser, wrap((req, res) => {
   const status = ['pending', 'approved', 'returned'].includes(req.query.status) ? req.query.status : null;
-  if (req.user.role === 'cleaner') {
+  if (mineOf(req)) {
     return res.json({ records: loadRecords('WHERE r.user_id=?' + (status ? ' AND r.status=?' : ''), status ? [req.user.id, status] : [req.user.id]) });
   }
-  const conds = [], params = [];
+  const conds = ['r.user_id!=?'], params = [req.user.id]; // a supervisor never reviews their own work
   if (status) { conds.push('r.status=?'); params.push(status); }
   if (req.query.user_id) { conds.push('r.user_id=?'); params.push(Number(req.query.user_id)); }
-  res.json({ records: loadRecords(conds.length ? 'WHERE ' + conds.join(' AND ') : '', params, status === 'pending' ? 'r.id ASC' : 'r.id DESC') });
+  res.json({ records: loadRecords('WHERE ' + conds.join(' AND '), params, status === 'pending' ? 'r.id ASC' : 'r.id DESC') });
 }));
 
 app.post('/api/records/:id/review', ...supervisor, wrap((req, res) => {
   const r = db.prepare('SELECT * FROM records WHERE id=?').get(Number(req.params.id));
   if (!r) return bad(res, 'Record not found.', 404);
+  if (r.user_id === req.user.id) return bad(res, 'You cannot approve your own work. Another supervisor must check it.', 403);
   if (r.status !== 'pending') return bad(res, 'This record has already been reviewed.');
   const action = req.body.action;
   const remarks = str(req.body.remarks, 2000);
@@ -252,7 +255,8 @@ app.post('/api/flags', ...supervisor, wrap((req, res) => {
   const userId = Number(req.body.user_id), jobId = Number(req.body.job_id);
   const note = str(req.body.note, 1000);
   if (!note) return bad(res, 'Tell the cleaner what was not done properly.');
-  const job = db.prepare("SELECT j.* FROM jobs j JOIN users u ON u.id=j.user_id WHERE j.id=? AND j.user_id=? AND u.role='cleaner'").get(jobId, userId);
+  if (userId === req.user.id) return bad(res, 'You cannot flag your own work.', 403);
+  const job = db.prepare("SELECT j.* FROM jobs j JOIN users u ON u.id=j.user_id WHERE j.id=? AND j.user_id=? AND u.does_cleaning=1").get(jobId, userId);
   if (!job) return bad(res, 'That job does not belong to this cleaner.', 404);
   const existing = db.prepare("SELECT * FROM flags WHERE user_id=? AND job_id=? AND status IN ('open','fixed')").get(userId, jobId);
   let id;
@@ -268,10 +272,10 @@ app.post('/api/flags', ...supervisor, wrap((req, res) => {
 app.get('/api/flags', needUser, wrap((req, res) => {
   const order = "CASE f.status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 ELSE 2 END, f.id DESC";
   const base = 'SELECT f.*, u.name AS cleaner_name FROM flags f JOIN users u ON u.id=f.user_id';
-  if (req.user.role === 'cleaner') {
+  if (mineOf(req)) {
     return res.json({ flags: db.prepare(`${base} WHERE f.user_id=? ORDER BY ${order} LIMIT 100`).all(req.user.id).map(flagRow) });
   }
-  const conds = [], params = [];
+  const conds = ['f.user_id!=?'], params = [req.user.id];
   if (req.query.user_id) { conds.push('f.user_id=?'); params.push(Number(req.query.user_id)); }
   if (['open', 'fixed', 'resolved'].includes(req.query.status)) { conds.push('f.status=?'); params.push(req.query.status); }
   res.json({ flags: db.prepare(`${base} ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY ${order} LIMIT 200`).all(...params).map(flagRow) });
@@ -288,6 +292,7 @@ app.post('/api/flags/:id/fixed', ...cleaner, wrap((req, res) => {
 app.post('/api/flags/:id/resolve', ...supervisor, wrap((req, res) => {
   const f = db.prepare('SELECT * FROM flags WHERE id=?').get(Number(req.params.id));
   if (!f) return bad(res, 'Not found.', 404);
+  if (f.user_id === req.user.id) return bad(res, 'You cannot resolve your own flag.', 403);
   if (f.status === 'resolved') return bad(res, 'Already resolved.');
   db.prepare("UPDATE flags SET status='resolved', updated_at=datetime('now') WHERE id=?").run(f.id);
   res.json({ flag: loadFlag(f.id) });
@@ -296,6 +301,7 @@ app.post('/api/flags/:id/resolve', ...supervisor, wrap((req, res) => {
 app.post('/api/flags/:id/reopen', ...supervisor, wrap((req, res) => {
   const f = db.prepare('SELECT * FROM flags WHERE id=?').get(Number(req.params.id));
   if (!f) return bad(res, 'Not found.', 404);
+  if (f.user_id === req.user.id) return bad(res, 'You cannot reopen your own flag.', 403);
   if (f.status === 'open') return bad(res, 'Already open.');
   const dup = f.job_id && db.prepare("SELECT id FROM flags WHERE user_id=? AND job_id=? AND status IN ('open','fixed') AND id!=?").get(f.user_id, f.job_id, f.id);
   if (dup) return bad(res, 'This job already has an active flag.');
@@ -305,21 +311,27 @@ app.post('/api/flags/:id/reopen', ...supervisor, wrap((req, res) => {
 }));
 
 /* ---------- messages (one thread per cleaner) ---------- */
+function threadOwner(req, res, fromBody) {
+  const src = fromBody ? req.body : req.query;
+  const id = mineOf(req) ? req.user.id : Number(src.cleaner_id);
+  if (!db.prepare('SELECT 1 FROM users WHERE id=? AND does_cleaning=1').get(id)) { bad(res, 'Cleaner not found.', 404); return null; }
+  if (id === req.user.id && req.user.role === 'supervisor' && !mineOf(req)) { bad(res, 'Choose a cleaner.', 400); return null; }
+  return id;
+}
+
 app.get('/api/messages', needUser, wrap((req, res) => {
-  const cleanerId = req.user.role === 'cleaner' ? req.user.id : Number(req.query.cleaner_id);
-  const c = db.prepare("SELECT id,name FROM users WHERE id=? AND role='cleaner'").get(cleanerId);
-  if (!c) return bad(res, 'Cleaner not found.', 404);
+  const cleanerId = threadOwner(req, res, false); if (!cleanerId) return;
+  const c = db.prepare('SELECT id,name FROM users WHERE id=?').get(cleanerId);
   const rows = db.prepare(`SELECT m.id, m.from_user, m.body, m.created_at, m.read_at, u.name AS from_name, u.role AS from_role
                            FROM messages m JOIN users u ON u.id=m.from_user WHERE m.cleaner_id=? ORDER BY m.id DESC LIMIT 100`).all(cleanerId).reverse();
-  // Opening the thread marks the other side's messages as read.
-  if (req.user.role === 'cleaner') db.prepare('UPDATE messages SET read_at=datetime(\'now\') WHERE cleaner_id=? AND from_user!=? AND read_at IS NULL').run(cleanerId, cleanerId);
-  else db.prepare('UPDATE messages SET read_at=datetime(\'now\') WHERE cleaner_id=? AND from_user=? AND read_at IS NULL').run(cleanerId, cleanerId);
+  // Opening a thread marks the other side's messages as read.
+  if (cleanerId === req.user.id) db.prepare("UPDATE messages SET read_at=datetime('now') WHERE cleaner_id=? AND from_user!=? AND read_at IS NULL").run(cleanerId, cleanerId);
+  else db.prepare("UPDATE messages SET read_at=datetime('now') WHERE cleaner_id=? AND from_user=? AND read_at IS NULL").run(cleanerId, cleanerId);
   res.json({ cleaner: c, messages: rows });
 }));
 
 app.post('/api/messages', needUser, wrap((req, res) => {
-  const cleanerId = req.user.role === 'cleaner' ? req.user.id : Number(req.body.cleaner_id);
-  if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role='cleaner'").get(cleanerId)) return bad(res, 'Cleaner not found.', 404);
+  const cleanerId = threadOwner(req, res, true); if (!cleanerId) return;
   const body = str(req.body.body, 2000);
   if (!body) return bad(res, 'Write a message first.');
   const id = db.prepare('INSERT INTO messages(cleaner_id,from_user,body) VALUES(?,?,?)').run(cleanerId, req.user.id, body).lastInsertRowid;
@@ -329,7 +341,8 @@ app.post('/api/messages', needUser, wrap((req, res) => {
 /* ---------- appraisals ---------- */
 app.post('/api/appraisals', ...supervisor, wrap((req, res) => {
   const userId = Number(req.body.user_id);
-  if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role='cleaner'").get(userId)) return bad(res, 'Cleaner not found.', 404);
+  if (!db.prepare('SELECT 1 FROM users WHERE id=? AND does_cleaning=1').get(userId)) return bad(res, 'Cleaner not found.', 404);
+  if (userId === req.user.id) return bad(res, 'You cannot appraise yourself.', 403);
   const period = str(req.body.period, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return bad(res, 'Choose a valid month.');
   const { cleanliness, completeness, honesty } = req.body;
@@ -340,8 +353,8 @@ app.post('/api/appraisals', ...supervisor, wrap((req, res) => {
 }));
 
 app.get('/api/appraisals', needUser, wrap((req, res) => {
-  const userId = req.user.role === 'cleaner' ? req.user.id : Number(req.query.user_id);
-  if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role='cleaner'").get(userId)) return bad(res, 'Cleaner not found.', 404);
+  const userId = mineOf(req) ? req.user.id : Number(req.query.user_id);
+  if (!db.prepare('SELECT 1 FROM users WHERE id=? AND does_cleaning=1').get(userId)) return bad(res, 'Cleaner not found.', 404);
   res.json({ appraisals: db.prepare(`SELECT a.id,a.period,a.cleanliness,a.completeness,a.honesty,a.comment,a.created_at,u.name AS by_name
                                      FROM appraisals a JOIN users u ON u.id=a.by_user WHERE a.user_id=? ORDER BY a.period DESC, a.id DESC LIMIT 60`).all(userId) });
 }));
@@ -355,12 +368,12 @@ app.get('/api/cleaners', ...supervisor, wrap((req, res) => {
       (SELECT COUNT(*) FROM flags f WHERE f.user_id=u.id AND f.status='fixed') AS fixed_flags,
       (SELECT COUNT(*) FROM messages m WHERE m.cleaner_id=u.id AND m.from_user=u.id AND m.read_at IS NULL) AS unread,
       (SELECT ROUND((cleanliness+completeness+honesty)/3.0,1) FROM appraisals a WHERE a.user_id=u.id ORDER BY a.period DESC, a.id DESC LIMIT 1) AS last_rating
-    FROM users u WHERE u.role='cleaner' AND u.active=1 ORDER BY u.id`).all() });
+    FROM users u WHERE u.does_cleaning=1 AND u.active=1 AND u.id!=? ORDER BY u.id`).all(req.user.id) });
 }));
 
 app.post('/api/cleaners/:id/reset-password', ...supervisor, wrap((req, res) => {
-  const u = db.prepare("SELECT id,name FROM users WHERE id=? AND role='cleaner'").get(Number(req.params.id));
-  if (!u) return bad(res, 'Cleaner not found.', 404);
+  const u = db.prepare('SELECT id,name FROM users WHERE id=? AND does_cleaning=1').get(Number(req.params.id));
+  if (!u || u.id === req.user.id) return bad(res, 'Cleaner not found.', 404);
   const pw = tempPassword();
   db.prepare('UPDATE users SET password_hash=?, must_change=1 WHERE id=?').run(hash(pw), u.id);
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);

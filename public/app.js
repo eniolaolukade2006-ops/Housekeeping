@@ -5,7 +5,7 @@
   const app = $('#app'), who = $('#who');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const KIND = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
-  const S = { me: null, counts: {}, nav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
+  const S = { me: null, counts: {}, nav: 'record', mine: false, mynav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
 
   /* ---------- helpers ---------- */
   async function api(method, url, body) {
@@ -20,6 +20,8 @@
     if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
     return d;
   }
+  const mq = (first) => (S.mine ? (first ? '?' : '&') + 'mine=1' : '');
+  const rerender = () => (S.me.role === 'cleaner' ? cleanerView() : supervisorView());
   const lagosToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
   function monday() {
     const [y, m, d] = lagosToday().split('-').map(Number);
@@ -83,10 +85,11 @@
      CLEANER
      ===================================================================== */
   async function cleanerView() {
+    S.mine = false;
     loading();
     try {
       await refreshCounts();
-      const tabs = nav([['record', 'Record work'], ['records', 'My records'], ['messages', 'Messages', S.counts.unread], ['appraisals', 'Appraisals'], ['account', 'Password']], S.nav);
+      const tabs = nav([['record', 'Record work'], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals'], ['account', 'Password']], S.nav);
       let body = '';
       if (S.nav === 'record') body = await cleanerRecord();
       else if (S.nav === 'records') body = await cleanerRecords();
@@ -101,7 +104,7 @@
   }
 
   async function cleanerRecord() {
-    const [{ jobs }, { flags }, recs] = await Promise.all([api('GET', '/api/jobs'), api('GET', '/api/flags'), S.editId ? api('GET', '/api/records') : Promise.resolve(null)]);
+    const [{ jobs }, { flags }, recs] = await Promise.all([api('GET', '/api/jobs'), api('GET', '/api/flags' + mq(true)), S.editId ? api('GET', '/api/records' + mq(true)) : Promise.resolve(null)]);
     const er = S.editId && recs ? recs.records.find((r) => r.id === S.editId && r.status === 'returned') : null;
     if (S.editId && !er) S.editId = null;
     if (er) S.kind = er.kind;
@@ -125,7 +128,7 @@
     const tabs = kinds.length > 1 && !er ? `<div class="chips">${kinds.map((x) => `<button type="button" data-kind="${x}" aria-pressed="${x === k}">${x === 'daily' ? 'Daily log' : x === 'weekly' ? 'Weekly jobs' : 'Monthly deep cleaning'}</button>`).join('')}</div>` : '';
     return `${alerts}${tabs}<section class="panel"><h2>${er ? 'Correct and resubmit your record' : k === 'daily' ? 'Record today’s work' : k === 'weekly' ? 'Record this week’s jobs' : 'Record this month’s deep cleaning'}</h2>
       ${er && er.remarks ? `<div class="note"><strong>Supervisor’s remarks:</strong> ${esc(er.remarks)}</div>` : ''}
-      <p class="sub">Tick each job you did. Your supervisor will check it.</p>
+      <p class="sub">${S.mine ? 'Tick each job you did. Another supervisor will need to check it.' : 'Tick each job you did. Your supervisor will check it.'}</p>
       <form id="rec">
         <div class="row"><label class="f"><span>Date</span><input type="date" name="date" value="${esc(er ? er.date : k === 'weekly' ? monday() : lagosToday())}" required></label>
         ${k === 'daily' ? `<label class="f"><span>Shift</span><select name="shift">${['Morning', 'Afternoon', 'Night'].map((o) => `<option${er && er.shift === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>` : ''}</div>
@@ -137,7 +140,7 @@
   }
 
   async function cleanerRecords() {
-    const { records } = await api('GET', '/api/records');
+    const { records } = await api('GET', '/api/records' + mq(true));
     if (!records.length) return empty('Nothing submitted yet.');
     return records.map((r) => `<article class="panel rec"><div class="top"><div><h3>${KIND[r.kind]} record</h3><div class="meta">${esc(r.date)} · ${esc(r.shift)}</div></div>${stamp(r.status)}</div>
       <div>${r.jobs.map((j) => `<div class="job"><div class="what">${esc(j.label)}${j.note ? `<small>${esc(j.note)}</small>` : ''}</div>${j.flag ? sign : ''}</div>`).join('') || '<p class="meta">No jobs ticked.</p>'}</div>
@@ -149,7 +152,7 @@
 
   /* ---------- messages & appraisals (shared by both roles) ---------- */
   async function threadView(cleanerId) {
-    const d = await api('GET', '/api/messages' + (cleanerId ? '?cleaner_id=' + cleanerId : ''));
+    const d = await api('GET', '/api/messages' + (cleanerId ? '?cleaner_id=' + cleanerId : mq(true)));
     const mine = S.me.id;
     return `<section class="panel"><h2>${cleanerId ? 'Messages with ' + esc(d.cleaner.name) : 'Messages from your supervisor'}</h2>
       <div class="thread">${d.messages.length ? d.messages.map((m) => `<div class="bubble${m.from_user === mine ? ' me' : ''}">${esc(m.body)}<small>${esc(m.from_name)} · ${when(m.created_at)}</small></div>`).join('') : '<p class="meta">No messages yet.</p>'}</div>
@@ -158,7 +161,7 @@
   }
 
   async function appraisalsView(cleanerId) {
-    const { appraisals } = await api('GET', '/api/appraisals' + (cleanerId ? '?user_id=' + cleanerId : ''));
+    const { appraisals } = await api('GET', '/api/appraisals' + (cleanerId ? '?user_id=' + cleanerId : mq(true)));
     const list = appraisals.length ? appraisals.map((a) => `<article class="panel"><div class="top"><h3>${esc(month(a.period))}</h3><span class="meta">by ${esc(a.by_name)}</span></div>
       <div class="score"><span>Cleanliness <b>${a.cleanliness}/5</b></span><span>Finishing jobs <b>${a.completeness}/5</b></span><span>Honest records <b>${a.honesty}/5</b></span></div>
       ${a.comment ? `<div class="note">${esc(a.comment)}</div>` : ''}</article>`).join('') : empty('No appraisals yet.');
@@ -176,17 +179,25 @@
      SUPERVISOR
      ===================================================================== */
   async function supervisorView() {
+    S.mine = S.nav === 'mywork';
     loading();
     try {
       await refreshCounts();
-      const tabs = nav([['check', 'To check', S.counts.pending], ['cleaners', 'Cleaners', S.counts.unread], ['account', 'Password']], S.nav === 'cleaner' ? 'cleaners' : S.nav === 'record' ? 'check' : S.nav);
+      const top = [['check', 'To check', S.counts.pending], ['cleaners', 'Cleaners', S.counts.unread]];
+      if (S.me.does_cleaning) top.push(['mywork', 'My work', (S.counts.my_open_flags || 0) + (S.counts.my_unread || 0)]);
+      top.push(['account', 'Password']);
+      const tabs = nav(top, S.nav === 'cleaner' ? 'cleaners' : S.nav === 'record' ? 'check' : S.nav);
       let body = '';
       const keep = {};
       $$('[data-rem]').forEach((t) => { keep[t.dataset.rem] = t.value; });
       if (S.nav === 'cleaner') body = await cleanerDetail();
       else if (S.nav === 'cleaners') body = await cleanersList();
       else if (S.nav === 'account') body = '';
-      else body = await checkView();
+      else if (S.nav === 'mywork') {
+        const sub = nav([['record', 'Record work'], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals']], S.mynav).replace(/data-nav=/g, 'data-mynav=');
+        const c = S.mynav === 'record' ? await cleanerRecord() : S.mynav === 'records' ? await cleanerRecords() : S.mynav === 'messages' ? await threadView(null) : await appraisalsView(null);
+        body = sub + c;
+      } else body = await checkView();
       app.innerHTML = tabs + body;
       if (S.nav === 'account') passwordView(false);
       $$('[data-rem]').forEach((t) => { if (keep[t.dataset.rem]) t.value = keep[t.dataset.rem]; });
@@ -259,13 +270,14 @@
         const fd = new FormData(f);
         const jobs = $$('input[name=job]:checked', f).map((i) => ({ job_id: +i.value, note: (f.elements['note-' + i.value] || {}).value || '' }));
         const body = { kind: S.kind, date: fd.get('date'), shift: fd.get('shift'), challenges: fd.get('challenges'), jobs };
-        if (S.editId) { await api('PUT', '/api/records/' + S.editId, body); S.editId = null; S.flash = { t: 'Corrected record resubmitted. Your supervisor will check it.', c: 'good' }; }
-        else { await api('POST', '/api/records', body); S.flash = { t: 'Submitted. Your supervisor will check it.', c: 'good' }; }
-        cleanerView();
+        const who = S.mine ? 'Another supervisor will need to check it.' : 'Your supervisor will check it.';
+        if (S.editId) { await api('PUT', '/api/records/' + S.editId, body); S.editId = null; S.flash = { t: 'Corrected record resubmitted. ' + who, c: 'good' }; }
+        else { await api('POST', '/api/records', body); S.flash = { t: 'Submitted. ' + who, c: 'good' }; }
+        rerender();
       } else if (f.id === 'msg') {
         const fd = new FormData(f);
-        await api('POST', '/api/messages', { cleaner_id: +f.dataset.cleaner || undefined, body: fd.get('body') });
-        S.me.role === 'cleaner' ? cleanerView() : supervisorView();
+        await api('POST', '/api/messages', { cleaner_id: +f.dataset.cleaner || undefined, mine: S.mine || undefined, body: fd.get('body') });
+        rerender();
       } else if (f.id === 'appr') {
         const fd = new FormData(f);
         const n = (k) => Number(fd.get(k));
@@ -295,17 +307,18 @@
     const act = b.dataset.act;
     try {
       if (b.dataset.nav) { S.nav = b.dataset.nav; S.editId = null; return route(); }
-      if (b.dataset.kind) { S.kind = b.dataset.kind; S.editId = null; return cleanerView(); }
+      if (b.dataset.mynav) { S.mynav = b.dataset.mynav; S.editId = null; return supervisorView(); }
+      if (b.dataset.kind) { S.kind = b.dataset.kind; S.editId = null; return rerender(); }
       if (b.dataset.review) { S.review = b.dataset.review; return supervisorView(); }
       if (b.dataset.ctab) { S.cleanerTab = b.dataset.ctab; return supervisorView(); }
       if (!act) return;
       if (act === 'logout') { await api('POST', '/api/logout'); S.me = null; return route(); }
       if (act === 'reload') return route();
-      if (act === 'edit') { S.editId = +b.dataset.id; S.nav = 'record'; return cleanerView(); }
-      if (act === 'cancel-edit') { S.editId = null; return cleanerView(); }
+      if (act === 'edit') { S.editId = +b.dataset.id; if (S.me.role === 'cleaner') S.nav = 'record'; else { S.nav = 'mywork'; S.mynav = 'record'; } return rerender(); }
+      if (act === 'cancel-edit') { S.editId = null; return rerender(); }
       if (act === 'fixed') {
         const note = ($(`[data-fixnote="${b.dataset.id}"]`) || {}).value || '';
-        b.disabled = true; await api('POST', `/api/flags/${b.dataset.id}/fixed`, { note }); return cleanerView();
+        b.disabled = true; await api('POST', `/api/flags/${b.dataset.id}/fixed`, { note }); return rerender();
       }
       if (act === 'open-cleaner') { S.cleanerId = +b.dataset.id; S.cleanerTab = 'flags'; S.nav = 'cleaner'; return supervisorView(); }
       if (act === 'back') { S.nav = 'cleaners'; return supervisorView(); }

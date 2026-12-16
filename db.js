@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users(
   password_hash TEXT NOT NULL,
   must_change INTEGER NOT NULL DEFAULT 1,
   active INTEGER NOT NULL DEFAULT 1,
+  does_cleaning INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions(
@@ -91,6 +92,12 @@ CREATE INDEX IF NOT EXISTS idx_flags_user ON flags(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_messages_cleaner ON messages(cleaner_id, id);
 `);
 
+// Older database without the does_cleaning column: add it (cleaners do cleaning).
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'does_cleaning')) {
+  db.exec("ALTER TABLE users ADD COLUMN does_cleaning INTEGER NOT NULL DEFAULT 0");
+  db.exec("UPDATE users SET does_cleaning=1 WHERE role='cleaner'");
+}
+
 function hash(pw) {
   const salt = crypto.randomBytes(16);
   return salt.toString('hex') + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
@@ -113,18 +120,21 @@ function seedIfEmpty() {
   if (db.prepare('SELECT COUNT(*) n FROM users').get().n > 0) return null;
   const seed = JSON.parse(fs.readFileSync(process.env.SEED_FILE || path.join(__dirname, 'seed.json'), 'utf8'));
   const created = [];
-  const addUser = db.prepare('INSERT INTO users(name,username,role,password_hash,must_change) VALUES(?,?,?,?,1)');
   const addJob = db.prepare('INSERT INTO jobs(user_id,frequency,label,sort) VALUES(?,?,?,?)');
+  const addUser = db.prepare('INSERT INTO users(name,username,role,password_hash,must_change,does_cleaning) VALUES(?,?,?,?,1,?)');
+  const addJobs = (id, jobs) => { for (const f of ['daily', 'weekly', 'monthly']) ((jobs && jobs[f]) || []).forEach((label, i) => addJob.run(id, f, label, i)); };
   db.transaction(() => {
     for (const s of seed.supervisors || []) {
       const pw = tempPassword();
-      addUser.run(s.name, s.username.toLowerCase(), 'supervisor', hash(pw));
+      const hasJobs = ['daily', 'weekly', 'monthly'].some((f) => ((s.jobs && s.jobs[f]) || []).length);
+      const id = addUser.run(s.name, s.username.toLowerCase(), 'supervisor', hash(pw), hasJobs ? 1 : 0).lastInsertRowid;
+      addJobs(id, s.jobs);
       created.push({ role: 'supervisor', name: s.name, username: s.username.toLowerCase(), password: pw });
     }
     for (const c of seed.cleaners || []) {
       const pw = tempPassword();
-      const id = addUser.run(c.name, c.username.toLowerCase(), 'cleaner', hash(pw)).lastInsertRowid;
-      for (const f of ['daily', 'weekly', 'monthly']) (c.jobs[f] || []).forEach((label, i) => addJob.run(id, f, label, i));
+      const id = addUser.run(c.name, c.username.toLowerCase(), 'cleaner', hash(pw), 1).lastInsertRowid;
+      addJobs(id, c.jobs);
       created.push({ role: 'cleaner', name: c.name, username: c.username.toLowerCase(), password: pw });
     }
   })();

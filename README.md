@@ -21,25 +21,30 @@ The first time it starts, it creates the supervisor and the four cleaners from `
 password for each person** (it also saves them in `data/initial-passwords.txt`). Give each person their own password
 privately. Everyone must choose their own password the first time they sign in.
 
-| Person | Username |
-|---|---|
-| Supervisor | `supervisor` |
-| Eniola | `eniola` |
-| George Christopher | `george` |
-| Ali Juliana | `juliana` |
-| Mrs Joseph | `joseph` |
+| Person | Username | Role |
+|---|---|---|
+| Mrs Joseph | `joseph` | Supervisor, and she also does 4 daily jobs ("My work" tab) |
+| Eniola | `eniola` | Cleaner |
+| George Christopher | `george` | Cleaner |
+| Ali Juliana | `juliana` | Cleaner |
 
 ### Before the first start
-Open `seed.json` and put the supervisor's real name in (`"name": "Supervisor"`). To change a cleaner's jobs, edit the lists there.
+Open `seed.json` to check names and job lists. To add a second supervisor, add another entry under `supervisors`.
 `seed.json` is only read on the very first start, when there is no database yet. If you change it later, stop the server,
 delete the `data` folder and start again (this erases all records, so only do it before real use).
 
 ### Forgot a password
 The supervisor can make a new temporary password for any cleaner (Cleaners → Open → Account).
-If the supervisor is locked out: `npm run reset-password -- supervisor`.
+If a supervisor is locked out: `npm run reset-password -- joseph`.
 
 ### Tests
-`npm test` runs 14 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+`npm test` runs 16 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+
+## Mrs Joseph's double role
+Mrs Joseph is the supervisor and also has her own daily jobs. She has a **My work** tab to record them, and she supervises the
+three cleaners as normal. Nobody can approve, flag, resolve or appraise **their own** work, so her own records stay
+"waiting" until **another supervisor** checks them. There is no second supervisor yet. Add one in `seed.json`, or decide
+that her own records do not need approval.
 
 ## Putting it online
 
