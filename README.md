@@ -1,0 +1,62 @@
+# Housekeeping daily log (Pertinence Group) – version 2 with logins
+
+Cleaners and the supervisor each sign in with their own login.
+
+- **Cleaners** see only their own jobs (daily, weekly, monthly), tick what they did, and submit it for approval.
+- **Supervisor** checks each record, approves or returns it, and can mark any single job as **not done properly**.
+  The cleaner sees a red sign on that job with the supervisor's note, and taps "I have fixed it" when done.
+- **Messages** between the supervisor and each cleaner.
+- **Appraisals**: the supervisor rates each cleaner (cleanliness, finishing jobs, honest records, 1–5) with a comment. Each cleaner sees only their own.
+
+## Run it on your computer
+
+```
+npm install
+npm start
+```
+
+Open http://localhost:3000.
+
+The first time it starts, it creates the supervisor and the four cleaners from `seed.json` and prints a **temporary
+password for each person** (it also saves them in `data/initial-passwords.txt`). Give each person their own password
+privately. Everyone must choose their own password the first time they sign in.
+
+| Person | Username |
+|---|---|
+| Supervisor | `supervisor` |
+| Eniola | `eniola` |
+| George Christopher | `george` |
+| Ali Juliana | `juliana` |
+| Mrs Joseph | `joseph` |
+
+### Before the first start
+Open `seed.json` and put the supervisor's real name in (`"name": "Supervisor"`). To change a cleaner's jobs, edit the lists there.
+`seed.json` is only read on the very first start, when there is no database yet. If you change it later, stop the server,
+delete the `data` folder and start again (this erases all records, so only do it before real use).
+
+### Forgot a password
+The supervisor can make a new temporary password for any cleaner (Cleaners → Open → Account).
+If the supervisor is locked out: `npm run reset-password -- supervisor`.
+
+### Tests
+`npm test` runs 14 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+
+## Putting it online
+
+This needs a host that **runs Node.js and keeps a disk between restarts**, because records are stored in one SQLite file
+(`data/housekeeping.db`). GitHub Pages can not run it. Good options are a small VPS, or Railway, Render or Fly.io **with a
+persistent disk/volume**. Free plans that erase the disk on restart would lose your records.
+
+Settings:
+- `NODE_ENV=production` (turns on secure cookies; the site must be served over HTTPS)
+- `PORT` (the host usually sets it)
+- `DATA_DIR` (point it at the persistent disk, e.g. `/data`)
+
+**Back up** `housekeeping.db` regularly (copy the file).
+
+## Not included yet
+- There is no screen to add, remove or rename jobs or cleaners. Today that means editing `seed.json` on a fresh database.
+- Photos of the finished work.
+- Automatic WhatsApp/email alerts (the supervisor sees new records and messages when they sign in).
+
+The old version without logins (records saved on each phone only) is still on the `main` branch.

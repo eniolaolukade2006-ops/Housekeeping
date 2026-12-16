@@ -1,14 +1,16 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Housekeeping Daily Log</title>
+<title>Housekeeping daily log · Pertinence Group</title>
 <meta name="theme-color" content="#86be0e">
 <link rel="icon" type="image/png" href="images/favicon.png">
 <link rel="apple-touch-icon" href="images/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Public+Sans:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="index.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="bar">
@@ -17,15 +19,16 @@
       <img class="logo" src="images/logo-round.png" alt="Pertinence Group" width="400" height="400">
       <h1>Housekeeping daily log</h1>
     </div>
-    <div class="seg" role="group" aria-label="Choose your role">
-      <button type="button" data-role="staff" aria-pressed="true">Staff</button>
-      <button type="button" data-role="supervisor" aria-pressed="false">Supervisor</button>
+    <div class="who" id="who" hidden>
+      <span id="whoName"></span>
+      <button type="button" class="out" data-act="logout">Sign out</button>
     </div>
   </div>
 </header>
 <div class="wrap">
-  <main id="app"></main>
+  <main id="app" aria-live="polite"></main>
 </div>
-<script src="index.js"></script>
+<noscript><p class="wrap">Please turn on JavaScript to use the housekeeping log.</p></noscript>
+<script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,108 @@
+{
+  "supervisors": [
+    { "name": "Supervisor", "username": "supervisor" }
+  ],
+  "cleaners": [
+    {
+      "name": "Eniola",
+      "username": "eniola",
+      "jobs": {
+        "daily": [
+          "Mop and sweep the meeting room",
+          "Mop and sweep the reception",
+          "Clean the toilet at the reception",
+          "Mop and sweep the 1st workstation",
+          "Clean the 1st floor male toilet",
+          "Mop and sweep the media office",
+          "Clear cobwebs"
+        ],
+        "weekly": [
+          "Air conditioner cleaning",
+          "Sweeping outside",
+          "Water dispenser",
+          "Window frames",
+          "Washing the waste bin",
+          "Stairs and railings",
+          "1st floor workstation shelf",
+          "Curtains and blinds"
+        ],
+        "monthly": [
+          "Washing of rugs",
+          "Washing of the floor",
+          "Drains and gutters",
+          "Supplies and equipment"
+        ]
+      }
+    },
+    {
+      "name": "George Christopher",
+      "username": "george",
+      "jobs": {
+        "daily": [
+          "Mop and sweep the hall",
+          "Clean the hall toilet",
+          "Mop and sweep all the offices on the 1st floor",
+          "Clean the 1st floor female toilet",
+          "Mop and sweep the auditor office",
+          "Mop and sweep the account office",
+          "Clean the account toilet",
+          "Water the flowers"
+        ],
+        "weekly": [
+          "Air conditioner cleaning",
+          "Water dispenser",
+          "Cleaning of window glass (office and stairs)",
+          "Washing the waste bin",
+          "Curtains and blinds"
+        ],
+        "monthly": [
+          "Washing of rugs",
+          "Washing and sweeping the compound",
+          "Drains and gutters"
+        ]
+      }
+    },
+    {
+      "name": "Ali Juliana",
+      "username": "juliana",
+      "jobs": {
+        "daily": [
+          "Mop and sweep the GM office",
+          "Mop and sweep the HR office",
+          "Mop and sweep Mr Olumide's office",
+          "Mop and sweep the Operations office (Mr Tolu)",
+          "Mop and sweep the legal office",
+          "Mop and sweep the legal toilet",
+          "Mop and sweep the 2nd floor workspace",
+          "Clean the 2nd floor toilets (male and female)",
+          "Clean the staircase",
+          "Mop and sweep the canteen"
+        ],
+        "weekly": [
+          "Clean the TV",
+          "Windows on the 2nd floor",
+          "Shelves",
+          "Drawers"
+        ],
+        "monthly": [
+          "Washing and sweeping the compound",
+          "Drains and gutters"
+        ]
+      }
+    },
+    {
+      "name": "Mrs Joseph",
+      "username": "joseph",
+      "jobs": {
+        "daily": [
+          "Mop and sweep the director's office",
+          "Clean the director's toilet",
+          "Mop and sweep the admin office",
+          "Clean the admin toilet"
+        ],
+        "weekly": [],
+        "monthly": []
+      }
+    }
+  ]
+}
