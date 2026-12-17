@@ -145,3 +145,15 @@ a.btn{display:inline-block;text-decoration:none;line-height:1.4}
 .datebar .f{flex:1 1 140px;margin:0}
 .datebar .acts{margin:0;flex:1 1 100%}
 .alerts p.sub{margin-bottom:10px}
+
+.add summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
+.add[open] summary{margin-bottom:10px}
+.add form .f{margin-bottom:0}
+.check{display:flex;gap:10px;align-items:flex-start;margin:14px 0;font-weight:500}
+.check input{width:22px;height:22px;flex:none;margin-top:1px}
+.hint{margin-top:12px}
+
+.add summary{list-style:none}
+.add summary::-webkit-details-marker{display:none}
+.add summary::before{content:"+";display:inline-grid;place-items:center;flex:none;width:30px;height:30px;margin-right:12px;border-radius:50%;background:var(--tape);color:var(--on-btn);font:800 1.2rem Archivo,system-ui,sans-serif}
+.add[open] summary::before{content:"\2013"}

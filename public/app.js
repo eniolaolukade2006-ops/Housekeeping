@@ -5,7 +5,7 @@
   const app = $('#app'), who = $('#who');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const KIND = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
-  const S = { me: null, counts: {}, range: { from: '', to: '' }, nav: 'record', mine: false, mynav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
+  const S = { creds: null, me: null, counts: {}, range: { from: '', to: '' }, nav: 'record', mine: false, mynav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
 
   /* ---------- helpers ---------- */
   async function api(method, url, body) {
@@ -36,6 +36,7 @@
     <div class="acts"><button class="btn small" type="submit">Show</button>
     <button class="btn alt small" type="button" data-act="range" data-r="today">Today</button><button class="btn alt small" type="button" data-act="range" data-r="week">This week</button><button class="btn alt small" type="button" data-act="range" data-r="month">This month</button>
     ${S.range.from || S.range.to ? '<button class="btn alt small" type="button" data-act="range" data-r="clear">Clear</button>' : ''}</div></form>`;
+  const genPw = () => { const a = 'abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXYZ2346789'; const r = new Uint8Array(10); crypto.getRandomValues(r); return [...r].map((x) => a[x % a.length]).join(''); };
   const rerender = () => (S.me.role === 'cleaner' ? cleanerView() : supervisorView());
   const lagosToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
   function monday() {
@@ -258,7 +259,16 @@
 
   async function cleanersList() {
     const { cleaners } = await api('GET', '/api/cleaners');
-    return `<h2 class="kindrow">Your cleaners</h2><div class="grid">${cleaners.map((c) => `<article class="panel"><h3>${esc(c.name)}</h3><div class="meta">Username: ${esc(c.username)}${c.must_change ? ' · has not signed in yet' : ''}</div>
+    const cr = S.creds; S.creds = null;
+    const credsHtml = cr ? `<section class="panel"><h2>${esc(cr.name)} was added</h2><p class="sub">Give these to ${esc(cr.name.split(' ')[0])} privately. The password is shown only now and can not be looked up later.</p><div class="temp">${esc(cr.username)} / ${esc(cr.password)}</div><div class="acts"><button class="btn small" data-act="open-cleaner" data-id="${cr.id}" data-tab="jobs">Add their jobs</button></div></section>` : '';
+    const addForm = `<details class="panel add"><summary>Add a person</summary><form id="addperson" autocomplete="off">
+      <label class="f"><span>Full name</span><input type="text" name="name" maxlength="60" required></label><br>
+      <label class="f"><span>Username (they sign in with this)</span><input type="text" name="username" maxlength="30" autocapitalize="none" required></label><br>
+      <label class="f"><span>Password (at least 8 characters)</span><input type="text" name="password" maxlength="200" autocomplete="off" placeholder="Leave empty and I will make one"></label>
+      <div class="acts"><button type="button" class="btn alt small" data-act="gen-pw">Make a password for me</button></div>
+      <label class="check"><input type="checkbox" name="must" checked> <span>They must choose their own password the first time they sign in</span></label>
+      <div class="acts"><button class="btn" type="submit">Add person</button></div><p class="msg"></p></form></details>`;
+    return `${credsHtml}<h2 class="kindrow">Your cleaners</h2>${addForm}<div class="grid">${cleaners.map((c) => `<article class="panel"><h3>${esc(c.name)}</h3><div class="meta">Username: ${esc(c.username)}${c.must_change ? ' · has not signed in yet' : ''}</div>
       <div class="stats">${c.pending ? `<span class="stat">${c.pending} waiting</span>` : ''}${c.open_flags ? `<span class="stat alert">${c.open_flags} not done properly</span>` : ''}${c.fixed_flags ? `<span class="stat">${c.fixed_flags} to confirm</span>` : ''}${c.unread ? `<span class="stat alert">${c.unread} new message${c.unread > 1 ? 's' : ''}</span>` : ''}${c.today === 'missed' ? '<span class="stat alert">Today not submitted</span>' : ''}${c.today === 'late' ? '<span class="stat">Today submitted late</span>' : ''}${c.missed_30 ? `<span class="stat alert">${c.missed_30} day${c.missed_30 > 1 ? 's' : ''} not submitted (30 days)</span>` : ''}${c.last_rating != null ? `<span class="stat good">Last rating ${c.last_rating}/5</span>` : ''}${!c.pending && !c.open_flags && !c.fixed_flags && !c.unread && !c.missed_30 && c.today !== 'missed' ? '<span class="stat good">All clear</span>' : ''}</div>
       <div class="acts"><button class="btn small" data-act="open-cleaner" data-id="${c.id}">Open</button></div></article>`).join('')}</div>`;
   }
@@ -268,7 +278,7 @@
     const c = cleaners.find((x) => x.id === S.cleanerId);
     if (!c) { S.nav = 'cleaners'; return cleanersList(); }
     const tabs = `<div class="acts"><button class="btn alt small" data-act="back">← All cleaners</button></div><h2 class="kindrow">${esc(c.name)}</h2>` +
-      nav([['flags', 'Not done properly', c.open_flags + c.fixed_flags], ['messages', 'Messages', c.unread], ['appraisal', 'Appraisal'], ['manage', 'Account']], S.cleanerTab).replace(/data-nav=/g, 'data-ctab=');
+      nav([['flags', 'Not done properly', c.open_flags + c.fixed_flags], ['messages', 'Messages', c.unread], ['appraisal', 'Appraisal'], ['jobs', 'Jobs'], ['manage', 'Account']], S.cleanerTab).replace(/data-nav=/g, 'data-ctab=');
     let body = '';
     if (S.cleanerTab === 'flags') {
       const [{ jobs }, { flags }] = await Promise.all([api('GET', '/api/jobs?user_id=' + c.id), api('GET', '/api/flags' + qs({ user_id: c.id }, true))]);
@@ -283,8 +293,21 @@
           <div class="acts">${f.status !== 'resolved' ? `<button class="btn small" data-act="resolve" data-id="${f.id}">${f.status === 'fixed' ? 'Confirm it is fixed' : 'Mark as resolved'}</button>` : ''}${f.status !== 'open' ? `<button class="btn alt small" data-act="reopen" data-id="${f.id}">Not fixed, reopen</button>` : ''}</div></article>`).join('') : empty('Nothing flagged for ' + c.name.split(' ')[0] + '.')}`;
     } else if (S.cleanerTab === 'messages') body = await threadView(c.id);
     else if (S.cleanerTab === 'appraisal') body = await appraisalsView(c.id);
-    else body = `<section class="panel"><h2>Account</h2><p class="sub">Username: <strong>${esc(c.username)}</strong>. If ${esc(c.name.split(' ')[0])} forgets the password, make a new temporary one. Their old password stops working at once.</p>
-      <div class="acts"><button class="btn alt" data-act="reset" data-id="${c.id}">Make a new temporary password</button></div><div id="tempbox"></div></section>`;
+    else if (S.cleanerTab === 'jobs') {
+      const { jobs } = await api('GET', '/api/jobs?user_id=' + c.id);
+      body = ['daily', 'weekly', 'monthly'].map((k) => `<section class="panel"><h3>${KIND[k]} jobs</h3>
+        ${jobs[k].length ? jobs[k].map((j) => `<div class="job"><div class="what">${esc(j.label)}</div><button class="btn alt small" data-act="rm-job" data-id="${j.id}" data-label="${esc(j.label)}">Remove</button></div>`).join('') : '<p class="meta">None yet.</p>'}
+        <form class="addjob" data-user="${c.id}" data-freq="${k}"><label class="f"><span>Add a ${k} job</span><input type="text" name="label" maxlength="120" required></label>
+        <div class="acts"><button class="btn small" type="submit">Add job</button></div><p class="msg"></p></form></section>`).join('') +
+        '<p class="hint">Removing a job only takes it off their list. Old records keep its name.</p>';
+    } else body = `<section class="panel"><h2>Account</h2><p class="sub">Username: <strong>${esc(c.username)}</strong>. Passwords are never shown, but you can choose a new one for ${esc(c.name.split(' ')[0])}. Their old password stops working at once.</p>
+      <form id="setpw" data-user="${c.id}" data-name="${esc(c.name)}" autocomplete="off"><label class="f"><span>New password (at least 8 characters)</span><input type="text" name="password" maxlength="200" autocomplete="off" required></label>
+      <div class="acts"><button type="button" class="btn alt small" data-act="gen-pw">Make a password for me</button></div>
+      <label class="check"><input type="checkbox" name="must" checked> <span>They must choose their own password the next time they sign in</span></label>
+      <div class="acts"><button class="btn" type="submit">Set password</button></div><p class="msg"></p></form><div id="tempbox"></div>
+      <div class="acts"><button class="btn alt" data-act="reset" data-id="${c.id}">Make a random temporary password instead</button></div></section>
+      <section class="panel"><h3>Remove ${esc(c.name.split(' ')[0])}</h3><p class="sub">They will not be able to sign in, and they disappear from your list. Their old records are kept.</p>
+      <div class="acts"><button class="btn danger" data-act="remove-person" data-id="${c.id}" data-name="${esc(c.name)}">Remove ${esc(c.name)}</button></div></section>`;
     return tabs + body;
   }
 
@@ -298,6 +321,22 @@
         let a = fd.get('from') || '', z = fd.get('to') || '';
         if (a && z && a > z) [a, z] = [z, a];
         S.range = { from: a, to: z }; return rerender();
+      }
+      if (f.id === 'addperson') {
+        const fd = new FormData(f);
+        const d = await api('POST', '/api/cleaners', { name: fd.get('name'), username: fd.get('username'), password: fd.get('password'), must_change: !!fd.get('must') });
+        S.creds = { id: d.cleaner.id, name: d.cleaner.name, username: d.cleaner.username, password: d.password || fd.get('password') };
+        return supervisorView();
+      }
+      if (f.id === 'setpw') {
+        const fd = new FormData(f);
+        await api('POST', `/api/cleaners/${f.dataset.user}/set-password`, { password: fd.get('password'), must_change: !!fd.get('must') });
+        $('#tempbox').innerHTML = `<p class="sub">Password set for ${esc(f.dataset.name)}. Tell them privately. It is not shown again.</p><div class="temp">${esc(fd.get('password'))}</div>`;
+        f.reset(); if (btn) btn.disabled = false; return;
+      }
+      if (f.classList.contains('addjob')) {
+        await api('POST', '/api/jobs', { user_id: +f.dataset.user, frequency: f.dataset.freq, label: new FormData(f).get('label') });
+        return supervisorView();
       }
       if (f.id === 'login') {
         const fd = new FormData(f);
@@ -335,6 +374,13 @@
     }
   });
 
+  document.addEventListener('input', (e) => {
+    const f = e.target.form;
+    if (!f || f.id !== 'addperson') return;
+    if (e.target.name === 'username') e.target.dataset.touched = '1';
+    if (e.target.name === 'name' && !f.elements.username.dataset.touched) f.elements.username.value = e.target.value.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 30);
+  });
+
   document.addEventListener('change', (e) => {
     if (e.target.name === 'job') {
       const task = e.target.closest('.task');
@@ -368,7 +414,16 @@
         const note = ($(`[data-fixnote="${b.dataset.id}"]`) || {}).value || '';
         b.disabled = true; await api('POST', `/api/flags/${b.dataset.id}/fixed`, { note }); return rerender();
       }
-      if (act === 'open-cleaner') { S.cleanerId = +b.dataset.id; S.cleanerTab = 'flags'; S.nav = 'cleaner'; return supervisorView(); }
+      if (act === 'open-cleaner') { S.cleanerId = +b.dataset.id; S.cleanerTab = b.dataset.tab || 'flags'; S.nav = 'cleaner'; return supervisorView(); }
+      if (act === 'gen-pw') { const f = b.closest('form'); f.elements.password.value = genPw(); return; }
+      if (act === 'rm-job') {
+        if (!confirm(`Remove "${b.dataset.label}" from the list?`)) return;
+        await api('POST', `/api/jobs/${b.dataset.id}/remove`); return supervisorView();
+      }
+      if (act === 'remove-person') {
+        if (!confirm(`Remove ${b.dataset.name}? They will not be able to sign in. Their old records are kept.`)) return;
+        await api('POST', `/api/cleaners/${b.dataset.id}/remove`); S.nav = 'cleaners'; return supervisorView();
+      }
       if (act === 'back') { S.nav = 'cleaners'; return supervisorView(); }
       if (act === 'flag-open') { const form = b.closest('.job').nextElementSibling; form.hidden = !form.hidden; return; }
       if (act === 'flag-close') { b.closest('.flagform').hidden = true; return; }

@@ -34,12 +34,22 @@ Open `seed.json` to check the names and job lists. To change a cleaner's jobs, e
 `seed.json` is only read on the very first start, when there is no database yet. If you change it later, stop the server,
 delete the `data` folder and start again (this erases all records, so only do it before real use).
 
+### Adding people, choosing passwords, and editing jobs (supervisor)
+- **Cleaners tab → Add a person:** type their full name, a username and a password (at least 8 characters), or leave the
+  password empty and one is made for you. Tick "must choose their own password" if they should change it at first sign in.
+  The password is shown **once**; give it to them privately. It can not be looked up later, because only a scrambled
+  version is stored.
+- **Open a cleaner → Jobs:** add or remove daily, weekly and monthly jobs. Removing a job only takes it off their list; old
+  records keep its name.
+- **Open a cleaner → Account:** choose a new password for them, or remove them (they can no longer sign in; old records stay).
+- A new person has no jobs until you add them. Do not send passwords to anyone in chat or WhatsApp groups.
+
 ### Forgot a password
 The supervisor can make a new temporary password for any cleaner (Cleaners → Open → Account).
 If the supervisor is locked out: `npm run reset-password -- bimbo`.
 
 ### Tests
-`npm test` runs 18 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+`npm test` runs 20 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
 
 ## Daily work not submitted, and the date filter
 - Daily work is due by **11:59 am, Lagos time**, on working days (**Monday to Friday**). After the deadline, a cleaner who has not

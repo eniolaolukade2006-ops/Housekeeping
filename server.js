@@ -209,6 +209,24 @@ app.get('/api/jobs', needUser, wrap((req, res) => {
   res.json({ jobs: jobsFor(target) });
 }));
 
+/* ---------- supervisor: manage jobs ---------- */
+app.post('/api/jobs', ...supervisor, wrap((req, res) => {
+  const userId = Number(req.body.user_id), freq = req.body.frequency, label = str(req.body.label, 120);
+  if (!KINDS.includes(freq)) return bad(res, 'Choose daily, weekly or monthly.');
+  if (label.length < 2) return bad(res, 'Write the job first.');
+  if (!db.prepare('SELECT 1 FROM users WHERE id=? AND does_cleaning=1 AND active=1').get(userId)) return bad(res, 'Cleaner not found.', 404);
+  if (db.prepare('SELECT 1 FROM jobs WHERE user_id=? AND frequency=? AND active=1 AND lower(label)=lower(?)').get(userId, freq, label)) return bad(res, 'That job is already on the list.', 409);
+  const sort = db.prepare('SELECT COALESCE(MAX(sort),-1)+1 AS n FROM jobs WHERE user_id=? AND frequency=?').get(userId, freq).n;
+  const id = db.prepare('INSERT INTO jobs(user_id,frequency,label,sort) VALUES(?,?,?,?)').run(userId, freq, label, sort).lastInsertRowid;
+  res.json({ job: { id, label, frequency: freq } });
+}));
+app.post('/api/jobs/:id/remove', ...supervisor, wrap((req, res) => {
+  // The job disappears from the list, but old records keep its name.
+  const r = db.prepare('UPDATE jobs SET active=0 WHERE id=? AND active=1').run(Number(req.params.id));
+  if (!r.changes) return bad(res, 'Job not found.', 404);
+  res.json({ ok: true });
+}));
+
 /* ---------- records ---------- */
 function readRecordBody(req, userId, kind) {
   const date = str(req.body.date, 10);
@@ -447,6 +465,38 @@ app.get('/api/cleaners', ...supervisor, wrap((req, res) => {
       const t = todayStatus(u);
       return { ...c, missed_30: dayProblems(u, null, null).filter((p) => p.status === 'missed').length, today: t ? t.status : null };
     }) });
+}));
+
+const USERNAME_RE = /^[a-z0-9._-]{3,30}$/;
+app.post('/api/cleaners', ...supervisor, wrap((req, res) => {
+  const name = str(req.body.name, 60), username = str(req.body.username, 30).toLowerCase();
+  if (name.length < 2) return bad(res, 'Enter the person’s full name.');
+  if (!USERNAME_RE.test(username)) return bad(res, 'The username must be 3 to 30 letters or numbers (dots, dashes and underscores are fine, no spaces).');
+  if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) return bad(res, 'That username is already taken. Choose another.', 409);
+  let password = typeof req.body.password === 'string' ? req.body.password : '', generated = false;
+  if (!password) { password = tempPassword(); generated = true; }
+  else if (password.length < 8 || password.length > 200) return bad(res, 'The password must be at least 8 characters.');
+  const id = db.prepare("INSERT INTO users(name,username,role,password_hash,must_change,does_cleaning) VALUES(?,?,'cleaner',?,?,1)")
+    .run(name, username, hash(password), req.body.must_change === false ? 0 : 1).lastInsertRowid;
+  res.json({ cleaner: { id, name, username }, password: generated ? password : undefined });
+}));
+
+app.post('/api/cleaners/:id/set-password', ...supervisor, wrap((req, res) => {
+  const u = db.prepare('SELECT id,name FROM users WHERE id=? AND does_cleaning=1 AND active=1').get(Number(req.params.id));
+  if (!u || u.id === req.user.id) return bad(res, 'Cleaner not found.', 404);
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  if (password.length < 8 || password.length > 200) return bad(res, 'The password must be at least 8 characters.');
+  db.prepare('UPDATE users SET password_hash=?, must_change=? WHERE id=?').run(hash(password), req.body.must_change === false ? 0 : 1, u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+  res.json({ name: u.name });
+}));
+
+app.post('/api/cleaners/:id/remove', ...supervisor, wrap((req, res) => {
+  const u = db.prepare('SELECT id,name FROM users WHERE id=? AND does_cleaning=1 AND active=1').get(Number(req.params.id));
+  if (!u || u.id === req.user.id) return bad(res, 'Cleaner not found.', 404);
+  db.prepare('UPDATE users SET active=0 WHERE id=?').run(u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+  res.json({ name: u.name });
 }));
 
 app.post('/api/cleaners/:id/reset-password', ...supervisor, wrap((req, res) => {

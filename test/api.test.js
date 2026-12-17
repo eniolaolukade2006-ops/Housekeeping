@@ -274,6 +274,52 @@ const server = app.listen(0, async () => {
     assert.strictEqual((await sup('GET', `/api/flags?user_id=${gId}&from=2026-11-30`)).data.flags.length, today);
     assert.strictEqual((await geo('GET', '/api/flags?from=2026-11-01')).data.flags.length, today);
   });
+  await test('supervisor adds a person with a chosen password; they can sign in', async () => {
+    assert.strictEqual((await jul('POST', '/api/cleaners', { name: 'New Person', username: 'newbie', password: 'password123' })).status, 403, 'only a supervisor');
+    assert.strictEqual((await sup('POST', '/api/cleaners', { name: 'N', username: 'newbie', password: 'password123' })).status, 400, 'name too short');
+    assert.strictEqual((await sup('POST', '/api/cleaners', { name: 'New Person', username: 'has space', password: 'password123' })).status, 400, 'bad username');
+    assert.strictEqual((await sup('POST', '/api/cleaners', { name: 'New Person', username: 'newbie', password: 'short' })).status, 400, 'short password');
+    assert.strictEqual((await sup('POST', '/api/cleaners', { name: 'Copy', username: 'EnIoLa', password: 'password123' })).status, 409, 'username taken (any capitals)');
+    const add = await sup('POST', '/api/cleaners', { name: 'New Person', username: 'Newbie', password: 'password123' });
+    assert.strictEqual(add.status, 200); assert.strictEqual(add.data.password, undefined, 'a typed password is not sent back');
+    const c = client();
+    const l = await c('POST', '/api/login', { username: 'newbie', password: 'password123' });
+    assert.strictEqual(l.status, 200); assert.strictEqual(l.data.user.must_change, true);
+    // blank password: the server makes one
+    const gen = await sup('POST', '/api/cleaners', { name: 'Auto Pass', username: 'autopass' });
+    assert.ok(gen.data.password && gen.data.password.length >= 8);
+    // choose-own-password switched off: signs straight in
+    await sup('POST', '/api/cleaners', { name: 'No Force', username: 'noforce', password: 'password123', must_change: false });
+    assert.strictEqual((await client()('POST', '/api/login', { username: 'noforce', password: 'password123' })).data.user.must_change, false);
+    assert.ok((await sup('GET', '/api/cleaners')).data.cleaners.some((x) => x.username === 'newbie'));
+    // new person has no jobs yet; supervisor adds and removes jobs
+    const nid = add.data.cleaner.id;
+    assert.strictEqual((await sup('POST', '/api/jobs', { user_id: nid, frequency: 'daily', label: 'Mop the lobby' })).status, 200);
+    assert.strictEqual((await sup('POST', '/api/jobs', { user_id: nid, frequency: 'daily', label: 'mop the lobby' })).status, 409, 'duplicate job');
+    assert.strictEqual((await sup('POST', '/api/jobs', { user_id: nid, frequency: 'yearly', label: 'Paint walls' })).status, 400);
+    assert.strictEqual((await jul('POST', '/api/jobs', { user_id: nid, frequency: 'daily', label: 'Sneaky' })).status, 403);
+    const j2 = await sup('POST', '/api/jobs', { user_id: nid, frequency: 'weekly', label: 'Wash windows' });
+    const mine = (await sup('GET', '/api/jobs?user_id=' + nid)).data.jobs;
+    assert.deepStrictEqual([mine.daily.length, mine.weekly.length], [1, 1]);
+    assert.strictEqual((await sup('POST', `/api/jobs/${j2.data.job.id}/remove`)).status, 200);
+    assert.strictEqual((await sup('GET', '/api/jobs?user_id=' + nid)).data.jobs.weekly.length, 0);
+    assert.strictEqual((await jul('POST', `/api/jobs/${j2.data.job.id}/remove`)).status, 403);
+  });
+  await test('supervisor sets a chosen password, and can remove someone from the list', async () => {
+    const nid = (await sup('GET', '/api/cleaners')).data.cleaners.find((x) => x.username === 'newbie').id;
+    const old = client(); await old('POST', '/api/login', { username: 'newbie', password: 'password123' });
+    assert.strictEqual((await sup('POST', `/api/cleaners/${nid}/set-password`, { password: 'short' })).status, 400);
+    assert.strictEqual((await jul('POST', `/api/cleaners/${nid}/set-password`, { password: 'password456' })).status, 403);
+    assert.strictEqual((await sup('POST', `/api/cleaners/${nid}/set-password`, { password: 'password456', must_change: false })).status, 200);
+    assert.strictEqual((await old('GET', '/api/me')).status, 401, 'old session ended');
+    assert.strictEqual((await anon('POST', '/api/login', { username: 'newbie', password: 'password123' })).status, 401, 'old password no longer works');
+    assert.strictEqual((await client()('POST', '/api/login', { username: 'newbie', password: 'password456' })).data.user.must_change, false);
+    const supId = (await sup('GET', '/api/me')).data.user.id;
+    assert.strictEqual((await sup('POST', `/api/cleaners/${supId}/remove`)).status, 404, 'cannot remove yourself');
+    assert.strictEqual((await sup('POST', `/api/cleaners/${nid}/remove`)).status, 200);
+    assert.strictEqual((await anon('POST', '/api/login', { username: 'newbie', password: 'password456' })).status, 401, 'removed person cannot sign in');
+    assert.ok(!(await sup('GET', '/api/cleaners')).data.cleaners.some((x) => x.id === nid));
+  });
   await test('sign out ends the session', async () => {
     await jos('POST', '/api/logout');
     assert.strictEqual((await jos('GET', '/api/me')).status, 401);
