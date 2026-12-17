@@ -5,9 +5,12 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hk-test-'));
 const { db, hash, seedIfEmpty } = require('../db');
 const pw = {};
 for (const u of seedIfEmpty()) pw[u.username] = u.password;
-// A second supervisor, so there is someone who can check Mrs Joseph's own work.
-db.prepare("INSERT INTO users(name,username,role,password_hash,must_change,does_cleaning) VALUES('Second Supervisor','second','supervisor',?,1,0)").run(hash('second-temp'));
-pw.second = 'second-temp';
+// A supervisor who also has cleaning jobs (supported, but nobody is set up this way in seed.json).
+{
+  const id = db.prepare("INSERT INTO users(name,username,role,password_hash,must_change,does_cleaning) VALUES('Dual Supervisor','dual','supervisor',?,1,1)").run(hash('dual-temp')).lastInsertRowid;
+  ['Mop the office', 'Clean the toilet', 'Water the flowers'].forEach((l, i) => db.prepare("INSERT INTO jobs(user_id,frequency,label,sort) VALUES(?,?,?,?)").run(id, 'daily', l, i));
+  pw.dual = 'dual-temp';
+}
 const { app } = require('../server');
 
 let passed = 0, failed = 0;
@@ -64,10 +67,11 @@ const server = app.listen(0, async () => {
     assert.strictEqual(again.status, 401);
   });
 
-  const sup = await signIn('second', 'second-pass-1');
+  const sup = await signIn('supervisor', 'supervisor-pass-1');
   const eni = await signIn('eniola', 'eniola-pass-1234');
   const jul = await signIn('juliana', 'juliana-pass-123');
   const jos = await signIn('joseph', 'joseph-pass-1234');
+  const dual = await signIn('dual', 'dual-pass-12345');
   const geo = client(); await geo('POST', '/api/login', { username: 'george', password: pw.george });
 
   let eniJobs;
@@ -178,43 +182,43 @@ const server = app.listen(0, async () => {
     assert.strictEqual(last.status, 429);
   });
 
-  await test('Mrs Joseph (supervisor who also cleans): own jobs, own record, cannot approve it herself', async () => {
-    const me = (await jos('GET', '/api/me')).data.user;
+  await test('A supervisor who also cleans: own jobs, own record, cannot approve it herself', async () => {
+    const me = (await dual('GET', '/api/me')).data.user;
     assert.strictEqual(me.role, 'supervisor'); assert.strictEqual(me.does_cleaning, true);
-    const jobs = (await jos('GET', '/api/jobs')).data.jobs;
-    const r = await jos('POST', '/api/records', { kind: 'daily', date: '2026-12-16', jobs: [{ job_id: jobs.daily[0].id }, { job_id: jobs.daily[1].id }] });
+    const jobs = (await dual('GET', '/api/jobs')).data.jobs;
+    const r = await dual('POST', '/api/records', { kind: 'daily', date: '2026-12-16', jobs: [{ job_id: jobs.daily[0].id }, { job_id: jobs.daily[1].id }] });
     assert.strictEqual(r.status, 200);
     const mine = r.data.record;
-    assert.strictEqual((await jos('GET', '/api/records?status=pending')).data.records.length, 0, 'her own record is not in her to-check list');
-    assert.strictEqual((await jos('GET', '/api/records?mine=1')).data.records.length, 1, 'but it is in her own list');
-    assert.strictEqual((await jos('GET', '/api/me')).data.pending, 0);
-    assert.strictEqual((await jos('POST', `/api/records/${mine.id}/review`, { action: 'approve' })).status, 403);
-    assert.strictEqual((await jos('POST', '/api/flags', { user_id: me.id, job_id: jobs.daily[0].id, note: 'x' })).status, 403, 'cannot flag herself');
-    assert.strictEqual((await jos('POST', '/api/appraisals', { user_id: me.id, period: '2026-12', cleanliness: 5, completeness: 5, honesty: 5 })).status, 403, 'cannot appraise herself');
-    assert.ok(!(await jos('GET', '/api/cleaners')).data.cleaners.some((c) => c.id === me.id), 'not in her own cleaners list');
-    // the other supervisor sees and approves it
+    assert.strictEqual((await dual('GET', '/api/records?status=pending')).data.records.length, 0, 'her own record is not in her to-check list');
+    assert.strictEqual((await dual('GET', '/api/records?mine=1')).data.records.length, 1, 'but it is in their own list');
+    assert.strictEqual((await dual('GET', '/api/me')).data.pending, 0);
+    assert.strictEqual((await dual('POST', `/api/records/${mine.id}/review`, { action: 'approve' })).status, 403);
+    assert.strictEqual((await dual('POST', '/api/flags', { user_id: me.id, job_id: jobs.daily[0].id, note: 'x' })).status, 403, 'cannot flag herself');
+    assert.strictEqual((await dual('POST', '/api/appraisals', { user_id: me.id, period: '2026-12', cleanliness: 5, completeness: 5, honesty: 5 })).status, 403, 'cannot appraise herself');
+    assert.ok(!(await dual('GET', '/api/cleaners')).data.cleaners.some((c) => c.id === me.id), 'not in her own cleaners list');
+    // the real supervisor sees and approves it
     assert.strictEqual((await sup('GET', '/api/records?status=pending')).data.records.length, 1);
     assert.strictEqual((await sup('GET', '/api/cleaners')).data.cleaners.some((c) => c.id === me.id), true);
     assert.strictEqual((await sup('POST', `/api/records/${mine.id}/review`, { action: 'approve' })).data.record.status, 'approved');
   });
-  await test('Mrs Joseph can supervise the others, and the other supervisor can flag, message and appraise her', async () => {
-    const me = (await jos('GET', '/api/me')).data.user;
+  await test('A supervisor who also cleans can supervise the others, and another supervisor can flag, message and appraise them', async () => {
+    const me = (await dual('GET', '/api/me')).data.user;
     const juJob = (await jul('GET', '/api/jobs')).data.jobs.daily[0].id;
-    const juId = (await jos('GET', '/api/cleaners')).data.cleaners.find((c) => c.username === 'juliana').id;
-    assert.strictEqual((await jos('POST', '/api/flags', { user_id: juId, job_id: juJob, note: 'Wipe the sill' })).status, 200);
+    const juId = (await dual('GET', '/api/cleaners')).data.cleaners.find((c) => c.username === 'juliana').id;
+    assert.strictEqual((await dual('POST', '/api/flags', { user_id: juId, job_id: juJob, note: 'Wipe the sill' })).status, 200);
     assert.strictEqual((await jul('GET', '/api/me')).data.my_open_flags, 1);
     // second supervisor -> Mrs Joseph
     const myJob = (await sup('GET', '/api/jobs?user_id=' + me.id)).data.jobs.daily[2].id;
     assert.strictEqual((await sup('POST', '/api/flags', { user_id: me.id, job_id: myJob, note: 'Hall toilet needs redoing' })).status, 200);
     await sup('POST', '/api/messages', { cleaner_id: me.id, body: 'Please see the flag.' });
     await sup('POST', '/api/appraisals', { user_id: me.id, period: '2026-12', cleanliness: 5, completeness: 4, honesty: 5, comment: 'Good' });
-    const meNow = (await jos('GET', '/api/me')).data;
+    const meNow = (await dual('GET', '/api/me')).data;
     assert.strictEqual(meNow.my_open_flags, 1); assert.strictEqual(meNow.my_unread, 1);
-    assert.strictEqual((await jos('GET', '/api/flags?mine=1')).data.flags.length, 1);
-    assert.strictEqual((await jos('GET', '/api/messages?mine=1')).data.messages.length, 1);
-    assert.strictEqual((await jos('POST', '/api/messages', { mine: true, body: 'On it.' })).status, 200);
-    assert.strictEqual((await jos('GET', '/api/appraisals?mine=1')).data.appraisals.length, 1);
-    assert.strictEqual((await jos('GET', '/api/flags')).data.flags.every((f) => f.user_id !== me.id), true, 'her supervisor view hides her own flags');
+    assert.strictEqual((await dual('GET', '/api/flags?mine=1')).data.flags.length, 1);
+    assert.strictEqual((await dual('GET', '/api/messages?mine=1')).data.messages.length, 1);
+    assert.strictEqual((await dual('POST', '/api/messages', { mine: true, body: 'On it.' })).status, 200);
+    assert.strictEqual((await dual('GET', '/api/appraisals?mine=1')).data.appraisals.length, 1);
+    assert.strictEqual((await dual('GET', '/api/flags')).data.flags.every((f) => f.user_id !== me.id), true, 'her supervisor view hides her own flags');
     assert.strictEqual((await jul('GET', '/api/jobs?user_id=' + me.id)).status, 403, 'a cleaner cannot read another cleaner\'s jobs');
   });
   await test('sign out ends the session', async () => {

@@ -23,28 +23,27 @@ privately. Everyone must choose their own password the first time they sign in.
 
 | Person | Username | Role |
 |---|---|---|
-| Mrs Joseph | `joseph` | Supervisor, and she also does 4 daily jobs ("My work" tab) |
+| Supervisor | `supervisor` | Supervisor (put the real name in `seed.json` before the first start) |
 | Eniola | `eniola` | Cleaner |
 | George Christopher | `george` | Cleaner |
 | Ali Juliana | `juliana` | Cleaner |
+| Mrs Joseph | `joseph` | Cleaner (daily jobs only) |
 
 ### Before the first start
-Open `seed.json` to check names and job lists. To add a second supervisor, add another entry under `supervisors`.
+Open `seed.json` and put the supervisor's real name in (`"name": "Supervisor"`). To change a cleaner's jobs, edit the lists there.
 `seed.json` is only read on the very first start, when there is no database yet. If you change it later, stop the server,
 delete the `data` folder and start again (this erases all records, so only do it before real use).
 
 ### Forgot a password
 The supervisor can make a new temporary password for any cleaner (Cleaners → Open → Account).
-If a supervisor is locked out: `npm run reset-password -- joseph`.
+If the supervisor is locked out: `npm run reset-password -- supervisor`.
 
 ### Tests
 `npm test` runs 16 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
 
-## Mrs Joseph's double role
-Mrs Joseph is the supervisor and also has her own daily jobs. She has a **My work** tab to record them, and she supervises the
-three cleaners as normal. Nobody can approve, flag, resolve or appraise **their own** work, so her own records stay
-"waiting" until **another supervisor** checks them. There is no second supervisor yet. Add one in `seed.json`, or decide
-that her own records do not need approval.
+## A supervisor who also cleans
+Not used right now, but supported: if a supervisor entry in `seed.json` has its own `jobs`, that person gets a **My work** tab.
+Nobody can approve, flag, resolve or appraise their own work, so a record by someone who is both would need a second supervisor.
 
 ## Putting it online
 

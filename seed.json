@@ -1,18 +1,8 @@
 {
   "supervisors": [
     {
-      "name": "Mrs Joseph",
-      "username": "joseph",
-      "jobs": {
-        "daily": [
-          "Mop and sweep the director's office",
-          "Clean the director's toilet",
-          "Mop and sweep the admin office",
-          "Clean the admin toilet"
-        ],
-        "weekly": [],
-        "monthly": []
-      }
+      "name": "Supervisor",
+      "username": "supervisor"
     }
   ],
   "cleaners": [
@@ -101,6 +91,20 @@
           "Washing and sweeping the compound",
           "Drains and gutters"
         ]
+      }
+    },
+    {
+      "name": "Mrs Joseph",
+      "username": "joseph",
+      "jobs": {
+        "daily": [
+          "Mop and sweep the director's office",
+          "Clean the director's toilet",
+          "Mop and sweep the admin office",
+          "Clean the admin toilet"
+        ],
+        "weekly": [],
+        "monthly": []
       }
     }
   ]
