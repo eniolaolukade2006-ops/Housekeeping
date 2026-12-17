@@ -21,6 +21,56 @@ app.use((req, res, next) => {
   next();
 });
 
+/* ---------- Lagos time and "work not submitted" rules ---------- */
+// Daily work must be submitted by this time (Lagos time, 24-hour HH:MM). Change with DAILY_DEADLINE.
+const DEADLINE = process.env.DAILY_DEADLINE || '11:59';
+const [DH, DM] = DEADLINE.split(':').map(Number);
+const DEADLINE_MIN = DH * 60 + DM;
+const deadlineLabel = `${((DH + 11) % 12) + 1}:${String(DM).padStart(2, '0')} ${DH < 12 ? 'am' : 'pm'}`;
+// Days when daily work is expected. 0=Sunday ... 6=Saturday. Change with WORK_DAYS, e.g. WORK_DAYS=1,2,3,4,5,6
+const WORK_DAYS = new Set((process.env.WORK_DAYS || '1,2,3,4,5').split(',').map(Number));
+let nowFn = () => (process.env.FAKE_NOW ? new Date(process.env.FAKE_NOW) : new Date()); // FAKE_NOW is for testing only
+const lagosFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function lagos(d) {
+  const p = Object.fromEntries(lagosFmt.formatToParts(d).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+const fromDb = (s) => new Date(String(s).replace(' ', 'T') + 'Z');
+const dow = (ymd) => new Date(ymd + 'T12:00:00Z').getUTCDay();
+function addDays(ymd, n) { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+const dateParam = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const afterDeadline = (createdAt, day) => { const c = lagos(fromDb(createdAt)); return c.date > day || (c.date === day && c.min > DEADLINE_MIN); };
+const hasDailyJobs = (id) => !!db.prepare("SELECT 1 FROM jobs WHERE user_id=? AND frequency='daily' AND active=1 LIMIT 1").get(id);
+
+// Days when this person did not submit their daily work on time: 'missed' (nothing submitted) or 'late' (submitted after the deadline).
+function dayProblems(u, from, to) {
+  if (!hasDailyJobs(u.id)) return [];
+  const now = lagos(nowFn());
+  const later = (a, b) => (a > b ? a : b), earlier = (a, b) => (a < b ? a : b);
+  let end = earlier(to || now.date, now.date);
+  let start = later(from || addDays(now.date, -30), lagos(fromDb(u.created_at)).date);
+  if (start < addDays(end, -120)) start = addDays(end, -120);
+  if (start > end) return [];
+  const first = new Map(db.prepare("SELECT date, MIN(created_at) AS f FROM records WHERE user_id=? AND kind='daily' AND date BETWEEN ? AND ? GROUP BY date").all(u.id, start, end).map((r) => [r.date, r.f]));
+  const out = [];
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    if (!WORK_DAYS.has(dow(d))) continue;
+    if (d === now.date && now.min <= DEADLINE_MIN) continue; // still time to submit today
+    const f = first.get(d);
+    if (!f) out.push({ date: d, status: 'missed' });
+    else if (afterDeadline(f, d)) out.push({ date: d, status: 'late' });
+  }
+  return out;
+}
+function todayStatus(u) {
+  if (!u.does_cleaning || !hasDailyJobs(u.id)) return null;
+  const now = lagos(nowFn());
+  if (!WORK_DAYS.has(dow(now.date))) return { date: now.date, status: 'off' };
+  const f = db.prepare("SELECT MIN(created_at) AS f FROM records WHERE user_id=? AND kind='daily' AND date=?").get(u.id, now.date).f;
+  if (f) return { date: now.date, status: afterDeadline(f, now.date) ? 'late' : 'done' };
+  return { date: now.date, status: now.min > DEADLINE_MIN ? 'missed' : 'waiting' };
+}
+
 /* ---------- helpers ---------- */
 const SESSION_DAYS = 14;
 const COOKIE = 'hk_session';
@@ -110,13 +160,17 @@ app.get('/api/me', wrap((req, res) => {
   if (!req.user) return bad(res, 'Please sign in.', 401);
   const u = req.user;
   const out = { user: publicUser(u) };
+  out.deadline = deadlineLabel;
   if (u.does_cleaning) {
+    out.today = todayStatus(u);
     out.my_unread = db.prepare('SELECT COUNT(*) n FROM messages WHERE cleaner_id=? AND from_user!=? AND read_at IS NULL').get(u.id, u.id).n;
     out.my_open_flags = db.prepare("SELECT COUNT(*) n FROM flags WHERE user_id=? AND status='open'").get(u.id).n;
   }
   if (u.role === 'supervisor') {
     out.pending = db.prepare("SELECT COUNT(*) n FROM records WHERE status='pending' AND user_id!=?").get(u.id).n;
     out.unread = db.prepare('SELECT COUNT(*) n FROM messages WHERE from_user=cleaner_id AND cleaner_id!=? AND read_at IS NULL').get(u.id).n;
+    out.missed_today = db.prepare('SELECT * FROM users WHERE does_cleaning=1 AND active=1 AND id!=? ORDER BY id').all(u.id)
+      .filter((c) => { const t = todayStatus(c); return t && t.status === 'missed'; }).map((c) => c.name);
   }
   res.json(out);
 }));
@@ -225,13 +279,17 @@ app.put('/api/records/:id', ...cleaner, wrap((req, res) => {
 
 app.get('/api/records', needUser, wrap((req, res) => {
   const status = ['pending', 'approved', 'returned'].includes(req.query.status) ? req.query.status : null;
-  if (mineOf(req)) {
-    return res.json({ records: loadRecords('WHERE r.user_id=?' + (status ? ' AND r.status=?' : ''), status ? [req.user.id, status] : [req.user.id]) });
+  const from = dateParam(req.query.from), to = dateParam(req.query.to);
+  const conds = [], params = [];
+  if (mineOf(req)) { conds.push('r.user_id=?'); params.push(req.user.id); }
+  else {
+    conds.push('r.user_id!=?'); params.push(req.user.id); // a supervisor never reviews their own work
+    if (req.query.user_id) { conds.push('r.user_id=?'); params.push(Number(req.query.user_id)); }
   }
-  const conds = ['r.user_id!=?'], params = [req.user.id]; // a supervisor never reviews their own work
   if (status) { conds.push('r.status=?'); params.push(status); }
-  if (req.query.user_id) { conds.push('r.user_id=?'); params.push(Number(req.query.user_id)); }
-  res.json({ records: loadRecords('WHERE ' + conds.join(' AND '), params, status === 'pending' ? 'r.id ASC' : 'r.id DESC') });
+  if (from) { conds.push('r.date>=?'); params.push(from); }
+  if (to) { conds.push('r.date<=?'); params.push(to); }
+  res.json({ records: loadRecords('WHERE ' + conds.join(' AND '), params, !mineOf(req) && status === 'pending' ? 'r.id ASC' : 'r.id DESC') });
 }));
 
 app.post('/api/records/:id/review', ...supervisor, wrap((req, res) => {
@@ -272,11 +330,15 @@ app.post('/api/flags', ...supervisor, wrap((req, res) => {
 app.get('/api/flags', needUser, wrap((req, res) => {
   const order = "CASE f.status WHEN 'open' THEN 0 WHEN 'fixed' THEN 1 ELSE 2 END, f.id DESC";
   const base = 'SELECT f.*, u.name AS cleaner_name FROM flags f JOIN users u ON u.id=f.user_id';
-  if (mineOf(req)) {
-    return res.json({ flags: db.prepare(`${base} WHERE f.user_id=? ORDER BY ${order} LIMIT 100`).all(req.user.id).map(flagRow) });
+  const conds = [], params = [];
+  if (mineOf(req)) { conds.push('f.user_id=?'); params.push(req.user.id); }
+  else {
+    conds.push('f.user_id!=?'); params.push(req.user.id);
+    if (req.query.user_id) { conds.push('f.user_id=?'); params.push(Number(req.query.user_id)); }
   }
-  const conds = ['f.user_id!=?'], params = [req.user.id];
-  if (req.query.user_id) { conds.push('f.user_id=?'); params.push(Number(req.query.user_id)); }
+  const ffrom = dateParam(req.query.from), fto = dateParam(req.query.to);
+  if (ffrom) { conds.push("date(f.created_at,'+1 hour')>=?"); params.push(ffrom); }
+  if (fto) { conds.push("date(f.created_at,'+1 hour')<=?"); params.push(fto); }
   if (['open', 'fixed', 'resolved'].includes(req.query.status)) { conds.push('f.status=?'); params.push(req.query.status); }
   res.json({ flags: db.prepare(`${base} ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY ${order} LIMIT 200`).all(...params).map(flagRow) });
 }));
@@ -359,6 +421,17 @@ app.get('/api/appraisals', needUser, wrap((req, res) => {
                                      FROM appraisals a JOIN users u ON u.id=a.by_user WHERE a.user_id=? ORDER BY a.period DESC, a.id DESC LIMIT 60`).all(userId) });
 }));
 
+/* ---------- days when daily work was not submitted ---------- */
+app.get('/api/missed', needUser, wrap((req, res) => {
+  const from = dateParam(req.query.from), to = dateParam(req.query.to);
+  const users = mineOf(req) ? [req.user]
+    : db.prepare(`SELECT * FROM users WHERE does_cleaning=1 AND active=1 AND id!=? ${req.query.user_id ? 'AND id=?' : ''} ORDER BY id`).all(...(req.query.user_id ? [req.user.id, Number(req.query.user_id)] : [req.user.id]));
+  const days = [];
+  for (const u of users) for (const p of dayProblems(u, from, to)) days.push({ user_id: u.id, name: u.name, ...p });
+  days.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
+  res.json({ deadline: deadlineLabel, days });
+}));
+
 /* ---------- supervisor: cleaners overview and password reset ---------- */
 app.get('/api/cleaners', ...supervisor, wrap((req, res) => {
   res.json({ cleaners: db.prepare(`
@@ -368,7 +441,12 @@ app.get('/api/cleaners', ...supervisor, wrap((req, res) => {
       (SELECT COUNT(*) FROM flags f WHERE f.user_id=u.id AND f.status='fixed') AS fixed_flags,
       (SELECT COUNT(*) FROM messages m WHERE m.cleaner_id=u.id AND m.from_user=u.id AND m.read_at IS NULL) AS unread,
       (SELECT ROUND((cleanliness+completeness+honesty)/3.0,1) FROM appraisals a WHERE a.user_id=u.id ORDER BY a.period DESC, a.id DESC LIMIT 1) AS last_rating
-    FROM users u WHERE u.does_cleaning=1 AND u.active=1 AND u.id!=? ORDER BY u.id`).all(req.user.id) });
+    FROM users u WHERE u.does_cleaning=1 AND u.active=1 AND u.id!=? ORDER BY u.id`).all(req.user.id)
+    .map((c) => {
+      const u = db.prepare('SELECT * FROM users WHERE id=?').get(c.id);
+      const t = todayStatus(u);
+      return { ...c, missed_30: dayProblems(u, null, null).filter((p) => p.status === 'missed').length, today: t ? t.status : null };
+    }) });
 }));
 
 app.post('/api/cleaners/:id/reset-password', ...supervisor, wrap((req, res) => {
@@ -400,4 +478,4 @@ function start(port = process.env.PORT || 3000) {
 }
 
 if (require.main === module) start();
-module.exports = { app, start };
+module.exports = { app, start, setNow: (fn) => { nowFn = fn; } };

@@ -11,7 +11,8 @@ for (const u of seedIfEmpty()) pw[u.username] = u.password;
   ['Mop the office', 'Clean the toilet', 'Water the flowers'].forEach((l, i) => db.prepare("INSERT INTO jobs(user_id,frequency,label,sort) VALUES(?,?,?,?)").run(id, 'daily', l, i));
   pw.dual = 'dual-temp';
 }
-const { app } = require('../server');
+const { app, setNow } = require('../server');
+db.prepare("UPDATE users SET created_at='2026-12-01 00:00:00'").run(); // accounts existed before the dates used in the tests below
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -67,7 +68,7 @@ const server = app.listen(0, async () => {
     assert.strictEqual(again.status, 401);
   });
 
-  const sup = await signIn('supervisor', 'supervisor-pass-1');
+  const sup = await signIn('bimbo', 'bimbo-pass-12345');
   const eni = await signIn('eniola', 'eniola-pass-1234');
   const jul = await signIn('juliana', 'juliana-pass-123');
   const jos = await signIn('joseph', 'joseph-pass-1234');
@@ -220,6 +221,58 @@ const server = app.listen(0, async () => {
     assert.strictEqual((await dual('GET', '/api/appraisals?mine=1')).data.appraisals.length, 1);
     assert.strictEqual((await dual('GET', '/api/flags')).data.flags.every((f) => f.user_id !== me.id), true, 'her supervisor view hides her own flags');
     assert.strictEqual((await jul('GET', '/api/jobs?user_id=' + me.id)).status, 403, 'a cleaner cannot read another cleaner\'s jobs');
+  });
+  await test('work not submitted: waiting before the deadline, missed after, weekends skipped, late flagged', async () => {
+    const at = (iso) => setNow(() => new Date(iso)); // Lagos is UTC+1, so 11:30Z is 12:30 in Lagos
+    at('2026-12-16T09:00:00Z'); // Wed 10:00 Lagos: before the 11:59 deadline
+    assert.deepStrictEqual((await sup('GET', '/api/missed?from=2026-12-16&to=2026-12-16')).data.days, []);
+    assert.strictEqual((await jul('GET', '/api/me')).data.today.status, 'waiting');
+    at('2026-12-16T11:30:00Z'); // Wed 12:30 Lagos: after the deadline
+    const wed = (await sup('GET', '/api/missed?from=2026-12-16&to=2026-12-16')).data;
+    assert.strictEqual(wed.deadline, '11:59 am');
+    const by = Object.fromEntries(wed.days.map((d) => [d.name, d.status]));
+    assert.strictEqual(by['Eniola'], 'missed'); assert.strictEqual(by['Ali Juliana'], 'missed'); assert.strictEqual(by['Mrs Joseph'], 'missed');
+    assert.strictEqual(by['Dual Supervisor'], 'late', 'a record made on a later day counts as late');
+    assert.strictEqual((await jul('GET', '/api/me')).data.today.status, 'missed');
+    assert.ok((await sup('GET', '/api/me')).data.missed_today.includes('Ali Juliana'));
+    // weekend is not a working day
+    at('2026-12-21T11:00:00Z'); // Mon 12:00 Lagos
+    assert.deepStrictEqual((await sup('GET', '/api/missed?from=2026-12-19&to=2026-12-20')).data.days, []);
+    assert.ok((await sup('GET', '/api/missed?from=2026-12-21&to=2026-12-21')).data.days.length >= 4, 'Monday after the deadline');
+    // a record made on time is fine; one made after the deadline is late
+    const gId = (await sup('GET', '/api/cleaners')).data.cleaners.find((c) => c.username === 'george').id;
+    const juId = (await sup('GET', '/api/cleaners')).data.cleaners.find((c) => c.username === 'juliana').id;
+    const ins = db.prepare("INSERT INTO records(user_id,kind,date,shift,created_at) VALUES(?,?,?,?,?)");
+    ins.run(gId, 'daily', '2026-12-17', 'Morning', '2026-12-17 08:00:00'); // 09:00 Lagos
+    ins.run(juId, 'daily', '2026-12-17', 'Morning', '2026-12-17 12:30:00'); // 13:30 Lagos
+    at('2026-12-17T15:00:00Z');
+    const thu = Object.fromEntries((await sup('GET', '/api/missed?from=2026-12-17&to=2026-12-17')).data.days.map((d) => [d.name, d.status]));
+    assert.strictEqual(thu['George Christopher'], undefined, 'on time');
+    assert.strictEqual(thu['Ali Juliana'], 'late');
+    assert.strictEqual(thu['Eniola'], 'missed');
+    assert.strictEqual((await jul('GET', '/api/me')).data.today.status, 'late');
+    assert.strictEqual((await geo('GET', '/api/me')).data.today.status, 'done');
+    // each cleaner sees only their own missed days
+    const mine = (await jul('GET', '/api/missed?user_id=' + gId)).data.days;
+    assert.ok(mine.length > 0 && mine.every((d) => d.user_id === juId));
+    // the cleaners overview shows the counts
+    const row = (await sup('GET', '/api/cleaners')).data.cleaners.find((c) => c.id === juId);
+    assert.ok(row.missed_30 >= 1 && row.today === 'late');
+  });
+  await test('date filter on records and flags', async () => {
+    const gId = (await sup('GET', '/api/cleaners')).data.cleaners.find((c) => c.username === 'george').id;
+    const gj = (await geo('GET', '/api/jobs')).data.jobs.daily[0].id;
+    for (const date of ['2026-11-01', '2026-11-15', '2026-11-28']) assert.strictEqual((await geo('POST', '/api/records', { kind: 'daily', date, jobs: [{ job_id: gj }] })).status, 200);
+    const dates = (r) => r.data.records.map((x) => x.date).sort();
+    assert.deepStrictEqual(dates(await sup('GET', `/api/records?user_id=${gId}&from=2026-11-10&to=2026-11-30`)), ['2026-11-15', '2026-11-28']);
+    assert.deepStrictEqual(dates(await sup('GET', `/api/records?user_id=${gId}&from=2026-11-20`)).filter((d) => d < '2026-12-01'), ['2026-11-28']);
+    assert.deepStrictEqual(dates(await geo('GET', '/api/records?from=2026-11-01&to=2026-11-14')), ['2026-11-01']);
+    assert.strictEqual((await sup('GET', `/api/records?user_id=${gId}&from=garbage`)).data.records.length >= 3, true, 'a bad date is ignored');
+    await sup('POST', '/api/flags', { user_id: gId, job_id: gj, note: 'Dusty' });
+    const today = (await sup('GET', '/api/flags?user_id=' + gId)).data.flags.length;
+    assert.strictEqual((await sup('GET', `/api/flags?user_id=${gId}&to=2026-11-30`)).data.flags.length, 0);
+    assert.strictEqual((await sup('GET', `/api/flags?user_id=${gId}&from=2026-11-30`)).data.flags.length, today);
+    assert.strictEqual((await geo('GET', '/api/flags?from=2026-11-01')).data.flags.length, today);
   });
   await test('sign out ends the session', async () => {
     await jos('POST', '/api/logout');

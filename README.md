@@ -23,23 +23,33 @@ privately. Everyone must choose their own password the first time they sign in.
 
 | Person | Username | Role |
 |---|---|---|
-| Supervisor | `supervisor` | Supervisor (put the real name in `seed.json` before the first start) |
+| Mrs Bimbo | `bimbo` | Supervisor |
 | Eniola | `eniola` | Cleaner |
 | George Christopher | `george` | Cleaner |
 | Ali Juliana | `juliana` | Cleaner |
 | Mrs Joseph | `joseph` | Cleaner (daily jobs only) |
 
 ### Before the first start
-Open `seed.json` and put the supervisor's real name in (`"name": "Supervisor"`). To change a cleaner's jobs, edit the lists there.
+Open `seed.json` to check the names and job lists. To change a cleaner's jobs, edit the lists there.
 `seed.json` is only read on the very first start, when there is no database yet. If you change it later, stop the server,
 delete the `data` folder and start again (this erases all records, so only do it before real use).
 
 ### Forgot a password
 The supervisor can make a new temporary password for any cleaner (Cleaners → Open → Account).
-If the supervisor is locked out: `npm run reset-password -- supervisor`.
+If the supervisor is locked out: `npm run reset-password -- bimbo`.
 
 ### Tests
-`npm test` runs 16 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+`npm test` runs 18 automatic checks on a throw-away database (logins, who can see what, flags, messages, appraisals).
+
+## Daily work not submitted, and the date filter
+- Daily work is due by **11:59 am, Lagos time**, on working days (**Monday to Friday**). After the deadline, a cleaner who has not
+  submitted is marked **not done** for that day. Cleaners see a red notice, and the supervisor sees who has not submitted
+  (the "Not submitted" tab lists every day, and each cleaner's card shows a count). A record submitted after the deadline
+  counts as **late**.
+- Change the time or days when you start the server: `DAILY_DEADLINE=17:00` (24-hour time) and `WORK_DAYS=1,2,3,4,5,6`
+  (0 is Sunday, 6 is Saturday).
+- **Date filter:** From/To dates (with Today, This week, This month and Clear) on records, the "not submitted" list and each
+  cleaner's flags.
 
 ## A supervisor who also cleans
 Not used right now, but supported: if a supervisor entry in `seed.json` has its own `jobs`, that person gets a **My work** tab.

@@ -5,7 +5,7 @@
   const app = $('#app'), who = $('#who');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const KIND = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
-  const S = { me: null, counts: {}, nav: 'record', mine: false, mynav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
+  const S = { me: null, counts: {}, range: { from: '', to: '' }, nav: 'record', mine: false, mynav: 'record', kind: 'daily', editId: null, review: 'pending', cleanerId: null, cleanerTab: 'flags', flash: null };
 
   /* ---------- helpers ---------- */
   async function api(method, url, body) {
@@ -21,6 +21,21 @@
     return d;
   }
   const mq = (first) => (S.mine ? (first ? '?' : '&') + 'mine=1' : '');
+  // Builds ?a=b&c=d. Adds mine=1 when a supervisor is in "My work", and the chosen date range when asked.
+  const qs = (extra = {}, range = false) => {
+    const o = { ...extra };
+    if (S.mine) o.mine = 1;
+    if (range) { if (S.range.from) o.from = S.range.from; if (S.range.to) o.to = S.range.to; }
+    const p = Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    return p ? '?' + p : '';
+  };
+  const dayLabel = (ymd) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const tag = (text, cls) => `<span class="badge b-${cls}">${esc(text)}</span>`;
+  const dateBar = () => `<form id="range" class="datebar"><label class="f"><span>From date</span><input type="date" name="from" value="${esc(S.range.from)}"></label>
+    <label class="f"><span>To date</span><input type="date" name="to" value="${esc(S.range.to)}"></label>
+    <div class="acts"><button class="btn small" type="submit">Show</button>
+    <button class="btn alt small" type="button" data-act="range" data-r="today">Today</button><button class="btn alt small" type="button" data-act="range" data-r="week">This week</button><button class="btn alt small" type="button" data-act="range" data-r="month">This month</button>
+    ${S.range.from || S.range.to ? '<button class="btn alt small" type="button" data-act="range" data-r="clear">Clear</button>' : ''}</div></form>`;
   const rerender = () => (S.me.role === 'cleaner' ? cleanerView() : supervisorView());
   const lagosToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
   function monday() {
@@ -81,6 +96,17 @@
   }
   async function refreshCounts() { try { S.counts = await api('GET', '/api/me'); } catch (e) { /* ignore */ } }
 
+  function notices() {
+    const c = S.counts, t = c.today, d = c.deadline || '';
+    const onRecord = S.me.role === 'cleaner' ? S.nav === 'record' : S.nav === 'mywork' && S.mynav === 'record';
+    let h = '';
+    if (t && t.status === 'missed') h += `<section class="panel alerts flagcard"><h2>Today’s work was not submitted</h2><p class="sub">It was due by ${esc(d)}, so today is marked <strong>not done</strong>. You can still submit it now, but it will show as late.</p>${onRecord ? '' : '<div class="acts"><button class="btn small" data-act="goto-record">Submit today’s work</button></div>'}</section>`;
+    else if (t && t.status === 'late') h += `<div class="note"><strong>Today’s work was submitted late</strong> (after ${esc(d)}).</div>`;
+    else if (t && t.status === 'waiting' && onRecord) h += `<div class="note">Submit today’s work before <strong>${esc(d)}</strong>.</div>`;
+    if (c.my_open_flags && !onRecord) h += `<section class="panel alerts flagcard"><h2>${c.my_open_flags} job${c.my_open_flags > 1 ? 's were' : ' was'} marked not done properly</h2><div class="acts"><button class="btn small" data-act="goto-record">See what to fix</button></div></section>`;
+    return h;
+  }
+
   /* =====================================================================
      CLEANER
      ===================================================================== */
@@ -89,14 +115,14 @@
     loading();
     try {
       await refreshCounts();
-      const tabs = nav([['record', 'Record work'], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals'], ['account', 'Password']], S.nav);
+      const tabs = nav([['record', 'Record work', S.counts.my_open_flags], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals'], ['account', 'Password']], S.nav);
       let body = '';
       if (S.nav === 'record') body = await cleanerRecord();
       else if (S.nav === 'records') body = await cleanerRecords();
       else if (S.nav === 'messages') body = await threadView(null);
       else if (S.nav === 'appraisals') body = await appraisalsView(null);
       else body = '<div id="pwhost"></div>';
-      app.innerHTML = tabs + body;
+      app.innerHTML = tabs + notices() + body;
       if (S.nav === 'account') { passwordView(false); }
       const t = $('.thread'); if (t) t.scrollTop = t.scrollHeight;
       if (S.nav === 'messages') refreshCounts().then(() => { const b = $('[data-nav=messages]'); if (b) b.textContent = 'Messages'; });
@@ -140,9 +166,11 @@
   }
 
   async function cleanerRecords() {
-    const { records } = await api('GET', '/api/records' + mq(true));
-    if (!records.length) return empty('Nothing submitted yet.');
-    return records.map((r) => `<article class="panel rec"><div class="top"><div><h3>${KIND[r.kind]} record</h3><div class="meta">${esc(r.date)} · ${esc(r.shift)}</div></div>${stamp(r.status)}</div>
+    const [{ records }, miss] = await Promise.all([api('GET', '/api/records' + qs({}, true)), api('GET', '/api/missed' + qs({}, true))]);
+    const missed = miss.days.length ? `<section class="panel"><h3>Days your daily work was not submitted on time</h3><p class="sub">The deadline is ${esc(miss.deadline)}.</p>${miss.days.map((d) => `<div class="job"><div class="what">${dayLabel(d.date)}</div>${d.status === 'missed' ? tag('Not done', 'returned') : tag('Submitted late', 'pending')}</div>`).join('')}</section>` : '';
+    const head = dateBar() + missed;
+    if (!records.length) return head + empty('No records for these dates.');
+    return head + records.map((r) => `<article class="panel rec"><div class="top"><div><h3>${KIND[r.kind]} record</h3><div class="meta">${esc(r.date)} · ${esc(r.shift)}</div></div>${stamp(r.status)}</div>
       <div>${r.jobs.map((j) => `<div class="job"><div class="what">${esc(j.label)}${j.note ? `<small>${esc(j.note)}</small>` : ''}</div>${j.flag ? sign : ''}</div>`).join('') || '<p class="meta">No jobs ticked.</p>'}</div>
       ${r.challenges ? `<div class="note"><strong>Challenges:</strong> ${esc(r.challenges)}</div>` : ''}
       ${r.remarks ? `<div class="note"><strong>Supervisor’s remarks:</strong> ${esc(r.remarks)}</div>` : ''}
@@ -194,9 +222,9 @@
       else if (S.nav === 'cleaners') body = await cleanersList();
       else if (S.nav === 'account') body = '';
       else if (S.nav === 'mywork') {
-        const sub = nav([['record', 'Record work'], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals']], S.mynav).replace(/data-nav=/g, 'data-mynav=');
+        const sub = nav([['record', 'Record work', S.counts.my_open_flags], ['records', 'My records'], ['messages', 'Messages', S.counts.my_unread], ['appraisals', 'Appraisals']], S.mynav).replace(/data-nav=/g, 'data-mynav=');
         const c = S.mynav === 'record' ? await cleanerRecord() : S.mynav === 'records' ? await cleanerRecords() : S.mynav === 'messages' ? await threadView(null) : await appraisalsView(null);
-        body = sub + c;
+        body = sub + notices() + c;
       } else body = await checkView();
       app.innerHTML = tabs + body;
       if (S.nav === 'account') passwordView(false);
@@ -206,10 +234,17 @@
   }
 
   async function checkView() {
-    const { records } = await api('GET', '/api/records?status=' + S.review);
-    const tabs = `<div class="chips">${[['pending', 'Waiting'], ['approved', 'Approved'], ['returned', 'Returned']].map(([k, l]) => `<button type="button" data-review="${k}" aria-pressed="${S.review === k}">${l}</button>`).join('')}</div>`;
-    if (!records.length) return tabs + empty(S.review === 'pending' ? 'Nothing waiting. All records have been checked.' : 'No records here.');
-    return tabs + records.map((r) => `<article class="panel rec" data-rec="${r.id}"><div class="top"><div><h3>${esc(r.cleaner_name)}</h3><div class="meta">${KIND[r.kind]} · ${esc(r.date)} · ${esc(r.shift)}${r.resubmitted ? ' · corrected and resubmitted' : ''}</div></div>${stamp(r.status)}</div>
+    const md = S.counts.missed_today || [];
+    const banner = md.length ? `<section class="panel alerts flagcard"><h2>Not submitted today</h2><p class="sub">These cleaners had not submitted today’s work by ${esc(S.counts.deadline || '')}: <strong>${md.map(esc).join(', ')}</strong></p><div class="acts"><button class="btn small" data-act="show-missed">See all days not submitted</button></div></section>` : '';
+    const tabs = `<div class="chips">${[['pending', 'Waiting'], ['approved', 'Approved'], ['returned', 'Returned'], ['missed', 'Not submitted']].map(([k, l]) => `<button type="button" data-review="${k}" aria-pressed="${S.review === k}">${l}</button>`).join('')}</div>`;
+    if (S.review === 'missed') {
+      const miss = await api('GET', '/api/missed' + qs({}, true));
+      return banner + tabs + dateBar() + (miss.days.length ? `<p class="sub">Daily work is due by ${esc(miss.deadline)} on working days.</p>` + miss.days.map((d) => `<article class="panel rec"><div class="top"><div><h3>${esc(d.name)}</h3><div class="meta">${dayLabel(d.date)}</div></div>${d.status === 'missed' ? tag('Not done', 'returned') : tag('Submitted late', 'pending')}</div></article>`).join('') : empty('Every daily record was submitted on time for these dates.'));
+    }
+    const { records } = await api('GET', '/api/records' + qs({ status: S.review }, true));
+    const head = banner + tabs + dateBar();
+    if (!records.length) return head + empty(S.review === 'pending' ? 'Nothing waiting for these dates.' : 'No records here for these dates.');
+    return head + records.map((r) => `<article class="panel rec" data-rec="${r.id}"><div class="top"><div><h3>${esc(r.cleaner_name)}</h3><div class="meta">${KIND[r.kind]} · ${esc(r.date)} · ${esc(r.shift)}${r.resubmitted ? ' · corrected and resubmitted' : ''}</div></div>${stamp(r.status)}</div>
       <div>${r.jobs.map((j) => `<div class="job"><div class="what">${esc(j.label)}${j.note ? `<small>${esc(j.note)}</small>` : ''}${j.flag ? `<small><strong>Flagged:</strong> ${esc(j.flag.note)}${j.flag.status === 'fixed' ? ' (cleaner says fixed)' : ''}</small>` : ''}</div>
         ${j.flag ? sign : r.status === 'pending' && j.job_id ? `<button class="btn alt small" data-act="flag-open">Not done properly</button>` : ''}</div>
         ${r.status === 'pending' && j.job_id && !j.flag ? `<div class="flagform" hidden><textarea placeholder="Tell ${esc(r.cleaner_name.split(' ')[0])} what was not done properly" maxlength="1000"></textarea>
@@ -224,7 +259,7 @@
   async function cleanersList() {
     const { cleaners } = await api('GET', '/api/cleaners');
     return `<h2 class="kindrow">Your cleaners</h2><div class="grid">${cleaners.map((c) => `<article class="panel"><h3>${esc(c.name)}</h3><div class="meta">Username: ${esc(c.username)}${c.must_change ? ' · has not signed in yet' : ''}</div>
-      <div class="stats">${c.pending ? `<span class="stat">${c.pending} waiting</span>` : ''}${c.open_flags ? `<span class="stat alert">${c.open_flags} not done properly</span>` : ''}${c.fixed_flags ? `<span class="stat">${c.fixed_flags} to confirm</span>` : ''}${c.unread ? `<span class="stat alert">${c.unread} new message${c.unread > 1 ? 's' : ''}</span>` : ''}${c.last_rating != null ? `<span class="stat good">Last rating ${c.last_rating}/5</span>` : ''}${!c.pending && !c.open_flags && !c.fixed_flags && !c.unread ? '<span class="stat good">All clear</span>' : ''}</div>
+      <div class="stats">${c.pending ? `<span class="stat">${c.pending} waiting</span>` : ''}${c.open_flags ? `<span class="stat alert">${c.open_flags} not done properly</span>` : ''}${c.fixed_flags ? `<span class="stat">${c.fixed_flags} to confirm</span>` : ''}${c.unread ? `<span class="stat alert">${c.unread} new message${c.unread > 1 ? 's' : ''}</span>` : ''}${c.today === 'missed' ? '<span class="stat alert">Today not submitted</span>' : ''}${c.today === 'late' ? '<span class="stat">Today submitted late</span>' : ''}${c.missed_30 ? `<span class="stat alert">${c.missed_30} day${c.missed_30 > 1 ? 's' : ''} not submitted (30 days)</span>` : ''}${c.last_rating != null ? `<span class="stat good">Last rating ${c.last_rating}/5</span>` : ''}${!c.pending && !c.open_flags && !c.fixed_flags && !c.unread && !c.missed_30 && c.today !== 'missed' ? '<span class="stat good">All clear</span>' : ''}</div>
       <div class="acts"><button class="btn small" data-act="open-cleaner" data-id="${c.id}">Open</button></div></article>`).join('')}</div>`;
   }
 
@@ -236,13 +271,13 @@
       nav([['flags', 'Not done properly', c.open_flags + c.fixed_flags], ['messages', 'Messages', c.unread], ['appraisal', 'Appraisal'], ['manage', 'Account']], S.cleanerTab).replace(/data-nav=/g, 'data-ctab=');
     let body = '';
     if (S.cleanerTab === 'flags') {
-      const [{ jobs }, { flags }] = await Promise.all([api('GET', '/api/jobs?user_id=' + c.id), api('GET', '/api/flags?user_id=' + c.id)]);
+      const [{ jobs }, { flags }] = await Promise.all([api('GET', '/api/jobs?user_id=' + c.id), api('GET', '/api/flags' + qs({ user_id: c.id }, true))]);
       const opts = ['daily', 'weekly', 'monthly'].filter((k) => jobs[k].length).map((k) => `<optgroup label="${KIND[k]}">${jobs[k].map((j) => `<option value="${j.id}">${esc(j.label)}</option>`).join('')}</optgroup>`).join('');
       body = `<section class="panel"><h2>Mark a place as not done properly</h2><p class="sub">${esc(c.name.split(' ')[0])} will see a red sign on this job and your note.</p>
         <form id="flag" data-user="${c.id}"><label class="f"><span>Job</span><select name="job_id">${opts}</select></label><br>
         <label class="f"><span>What was not done properly?</span><textarea name="note" maxlength="1000" required></textarea></label>
         <div class="acts"><button class="btn danger" type="submit">Flag it</button></div><p class="msg"></p></form></section>
-        ${flags.length ? flags.map((f) => `<article class="panel flagcard ${f.status === 'fixed' ? 'waiting' : f.status === 'resolved' ? 'done' : ''}"><div class="top"><div class="flagtitle">${f.status === 'resolved' ? '' : sign}${esc(f.label)}</div>
+        ${dateBar()}${flags.length ? flags.map((f) => `<article class="panel flagcard ${f.status === 'fixed' ? 'waiting' : f.status === 'resolved' ? 'done' : ''}"><div class="top"><div class="flagtitle">${f.status === 'resolved' ? '' : sign}${esc(f.label)}</div>
           <span class="meta">${f.status === 'open' ? 'Open' : f.status === 'fixed' ? 'Cleaner says fixed' : 'Resolved'} · ${when(f.updated_at)}</span></div>
           <div class="note">${esc(f.note)}</div>${f.cleaner_note ? `<div class="note"><strong>${esc(c.name.split(' ')[0])} says:</strong> ${esc(f.cleaner_note)}</div>` : ''}
           <div class="acts">${f.status !== 'resolved' ? `<button class="btn small" data-act="resolve" data-id="${f.id}">${f.status === 'fixed' ? 'Confirm it is fixed' : 'Mark as resolved'}</button>` : ''}${f.status !== 'open' ? `<button class="btn alt small" data-act="reopen" data-id="${f.id}">Not fixed, reopen</button>` : ''}</div></article>`).join('') : empty('Nothing flagged for ' + c.name.split(' ')[0] + '.')}`;
@@ -258,6 +293,12 @@
     const f = e.target; e.preventDefault();
     const btn = $('[type=submit]', f); if (btn) btn.disabled = true;
     try {
+      if (f.id === 'range') {
+        const fd = new FormData(f);
+        let a = fd.get('from') || '', z = fd.get('to') || '';
+        if (a && z && a > z) [a, z] = [z, a];
+        S.range = { from: a, to: z }; return rerender();
+      }
       if (f.id === 'login') {
         const fd = new FormData(f);
         const d = await api('POST', '/api/login', { username: fd.get('username'), password: fd.get('password') });
@@ -312,6 +353,13 @@
       if (b.dataset.review) { S.review = b.dataset.review; return supervisorView(); }
       if (b.dataset.ctab) { S.cleanerTab = b.dataset.ctab; return supervisorView(); }
       if (!act) return;
+      if (act === 'range') {
+        const r = b.dataset.r, today = lagosToday();
+        S.range = r === 'today' ? { from: today, to: today } : r === 'week' ? { from: monday(), to: today } : r === 'month' ? { from: today.slice(0, 8) + '01', to: today } : { from: '', to: '' };
+        return rerender();
+      }
+      if (act === 'goto-record') { if (S.me.role === 'cleaner') S.nav = 'record'; else { S.nav = 'mywork'; S.mynav = 'record'; } return rerender(); }
+      if (act === 'show-missed') { S.review = 'missed'; S.nav = 'check'; return supervisorView(); }
       if (act === 'logout') { await api('POST', '/api/logout'); S.me = null; return route(); }
       if (act === 'reload') return route();
       if (act === 'edit') { S.editId = +b.dataset.id; if (S.me.role === 'cleaner') S.nav = 'record'; else { S.nav = 'mywork'; S.mynav = 'record'; } return rerender(); }

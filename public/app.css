@@ -140,3 +140,8 @@ a.btn{display:inline-block;text-decoration:none;line-height:1.4}
 .temp{font:800 1.5rem Archivo,system-ui,sans-serif;letter-spacing:.04em;background:var(--tile);border:2px dashed var(--ink);border-radius:8px;padding:12px 16px;margin:10px 0;overflow-wrap:anywhere}
 .kindrow{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 @media (max-width:520px){.chips[role=tablist]{flex-wrap:wrap;overflow:visible}.chips[role=tablist] button{padding:8px 12px}}
+
+.datebar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:14px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.datebar .f{flex:1 1 140px;margin:0}
+.datebar .acts{margin:0;flex:1 1 100%}
+.alerts p.sub{margin-bottom:10px}
