@@ -80,7 +80,7 @@ const server = app.listen(0, async () => {
     eniJobs = (await eni('GET', '/api/jobs')).data.jobs;
     assert.deepStrictEqual([eniJobs.daily.length, eniJobs.weekly.length, eniJobs.monthly.length], [7, 8, 4]);
     const j = (await jos('GET', '/api/jobs')).data.jobs;
-    assert.deepStrictEqual([j.daily.length, j.weekly.length, j.monthly.length], [4, 0, 0]);
+    assert.deepStrictEqual([j.daily.length, j.weekly.length, j.monthly.length], [4, 5, 2]);
     const g = (await geo('GET', '/api/jobs')).data.jobs;
     assert.deepStrictEqual([g.daily.length, g.weekly.length, g.monthly.length], [8, 5, 3]);
     const ju = (await jul('GET', '/api/jobs')).data.jobs;

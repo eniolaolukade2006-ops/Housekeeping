@@ -103,8 +103,17 @@
           "Mop and sweep the admin office",
           "Clean the admin toilet"
         ],
-        "weekly": [],
-        "monthly": []
+        "weekly": [
+          "Dusting the director's shelf",
+          "Dusting the books",
+          "Dusting the frames",
+          "Cleaning the AC",
+          "Cleaning the television"
+        ],
+        "monthly": [
+          "Sweeping the outside",
+          "Drains and gutters"
+        ]
       }
     }
   ]
